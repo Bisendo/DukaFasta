@@ -6,7 +6,6 @@ import Home from "./pages/LandingPage";
 import RegisterForm from './pages/Register';
 import Login from './pages/Login';
 import OrderManagement from './pages/AddNewOrder';
-import Products from './pages/Products';
 import HelpCenter from './pages/Helpcenter';
 import AddProductForm from './pages/AddNewProduct';
 import Users from './pages/Users';
@@ -18,6 +17,9 @@ import OwnerShopkeepers from './pages/OwnerShopkeeper';
 import ShopkeeperProducts from './pages/ShopkeeperProducts';
 import ShopkeeperSales from './pages/ShopkeeperSales';
 import SalesReport from './Components/SalesReport';
+import Products from './pages/Products';
+import Expenses from './pages/Expenses';
+import OwnerSales from './pages/OwnerSales';
 
 const App = () => {
   return (
@@ -34,6 +36,22 @@ const App = () => {
               element={
                 <ProtectedRoute>
                   <Dashboard />
+                </ProtectedRoute>
+              }
+            />
+               <Route
+              path="/owner/sales"
+              element={
+                <ProtectedRoute>
+                  <OwnerSales />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/products"
+              element={
+                <ProtectedRoute>
+                  <Products />
                 </ProtectedRoute>
               }
             />
@@ -75,7 +93,7 @@ const App = () => {
             />
 
             <Route
-              path="/products"
+              path="/owner/products"
               element={
                 <ProtectedRoute>
                   <Products />
@@ -91,9 +109,17 @@ const App = () => {
                 </ProtectedRoute>
               }
             />
+              <Route
+              path="/owner/expenses"
+              element={
+                <ProtectedRoute>
+                  <Expenses />
+                </ProtectedRoute>
+              }
+            />
 
             <Route
-              path="/users"
+              path="/owner/users"
               element={
                 <ProtectedRoute>
                   <Users />

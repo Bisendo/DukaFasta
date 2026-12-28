@@ -10,21 +10,9 @@ const dotenv = require('dotenv');
 // PATHS
 // =====================================================
 
-// Current directory:
-// server/models
 const modelsDirectory = __dirname;
-
-// Parent directory:
-// server
 const serverDirectory = path.join(__dirname, '..');
-
-// Environment file:
-// server/.env
 const envPath = path.join(serverDirectory, '.env');
-
-// CA certificate:
-// server/ca.pem
-const caPath = path.join(serverDirectory, 'ca.pem');
 
 // =====================================================
 // LOAD ENVIRONMENT VARIABLES
@@ -41,7 +29,7 @@ dotenv.config({
 
 console.log('');
 console.log('========================================');
-console.log('DATABASE CONFIGURATION');
+console.log('LOCAL MYSQL DATABASE CONFIGURATION');
 console.log('========================================');
 
 console.log('HOST:', process.env.DB_HOST);
@@ -54,6 +42,7 @@ console.log(
   process.env.DB_PASSWORD ? 'LOADED' : 'MISSING'
 );
 
+console.log('SSL: DISABLED (LOCAL MYSQL)');
 console.log('========================================');
 
 // =====================================================
@@ -71,7 +60,7 @@ const requiredVariables = [
 for (const variable of requiredVariables) {
   if (!process.env[variable]) {
     throw new Error(
-      `❌ Missing environment variable: ${variable}`
+      `Missing environment variable: ${variable}`
     );
   }
 }
@@ -82,32 +71,18 @@ for (const variable of requiredVariables) {
 
 const databasePort = Number(process.env.DB_PORT);
 
-if (!Number.isInteger(databasePort)) {
+if (
+  !Number.isInteger(databasePort) ||
+  databasePort < 1 ||
+  databasePort > 65535
+) {
   throw new Error(
-    `❌ Invalid DB_PORT: ${process.env.DB_PORT}`
+    `Invalid DB_PORT: ${process.env.DB_PORT}`
   );
 }
 
 // =====================================================
-// CHECK CA CERTIFICATE
-// =====================================================
-
-if (!fs.existsSync(caPath)) {
-  throw new Error(
-    `❌ CA certificate not found:\n${caPath}`
-  );
-}
-
-console.log('✅ CA certificate found');
-
-// =====================================================
-// READ CA CERTIFICATE
-// =====================================================
-
-const caCertificate = fs.readFileSync(caPath);
-
-// =====================================================
-// CREATE SEQUELIZE CONNECTION
+// CREATE LOCAL MYSQL CONNECTION
 // =====================================================
 
 const sequelize = new Sequelize(
@@ -116,17 +91,12 @@ const sequelize = new Sequelize(
   process.env.DB_PASSWORD,
   {
     host: process.env.DB_HOST,
-
     port: databasePort,
 
     dialect: 'mysql',
 
+    // Local MySQL does not require Aiven SSL.
     dialectOptions: {
-      ssl: {
-        ca: caCertificate,
-        rejectUnauthorized: true
-      },
-
       connectTimeout: 30000
     },
 
@@ -188,17 +158,17 @@ for (const file of modelFiles) {
       db[model.name] = model;
 
       console.log(
-        `✅ Model loaded: ${model.name}`
+        `Model loaded: ${model.name}`
       );
     } else {
       console.warn(
-        `⚠️ Model did not return correctly: ${file}`
+        `Model did not return correctly: ${file}`
       );
     }
 
   } catch (error) {
     console.error(
-      `❌ Failed to load model: ${file}`
+      `Failed to load model: ${file}`
     );
 
     console.error(error);
@@ -219,8 +189,8 @@ const requiredModels = [
 
 for (const modelName of requiredModels) {
   if (!db[modelName]) {
-    console.warn(
-      `⚠️ Model not found: ${modelName}`
+    throw new Error(
+      `Required model missing: ${modelName}`
     );
   }
 }
@@ -240,12 +210,12 @@ for (const modelName of Object.keys(db)) {
       model.associate(db);
 
       console.log(
-        `✅ Association loaded: ${modelName}`
+        `Association loaded: ${modelName}`
       );
 
     } catch (error) {
       console.error(
-        `❌ Association failed: ${modelName}`
+        `Association failed: ${modelName}`
       );
 
       console.error(error);
@@ -267,4 +237,3 @@ db.Sequelize = Sequelize;
 // =====================================================
 
 module.exports = db;
-

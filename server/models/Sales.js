@@ -1,42 +1,67 @@
-module.exports = (sequelize, DataTypes) => {
-  const Sale = sequelize.define("Sale", {
-    quantity: {
-      type: DataTypes.INTEGER,
-      allowNull: false
-    },
-    unitBuyPrice: {
-      type: DataTypes.FLOAT,
-      allowNull: false
-    },
-    unitSellPrice: {
-      type: DataTypes.FLOAT,
-      allowNull: false
-    },
-    totalPrice: {
-      type: DataTypes.FLOAT,
-      allowNull: false
-    },
-    profit: {
-      type: DataTypes.FLOAT,
-      allowNull: false
-    },
-    productId: {
-      type: DataTypes.INTEGER,
-      allowNull: false
-    },
-    shopkeeperId: {
-      type: DataTypes.INTEGER,
-      allowNull: false
-    }
-  });
 
+module.exports = (sequelize, DataTypes) => {
+  const Sale = sequelize.define(
+    "Sale",
+    {
+      quantity: {
+        type: DataTypes.INTEGER,
+        allowNull: false,
+        validate: {
+          min: 1
+        }
+      },
+
+      unitBuyPrice: {
+        type: DataTypes.FLOAT,
+        allowNull: false,
+        validate: {
+          min: 0
+        }
+      },
+
+      unitSellPrice: {
+        type: DataTypes.FLOAT,
+        allowNull: false,
+        validate: {
+          min: 0
+        }
+      },
+
+      totalPrice: {
+        type: DataTypes.FLOAT,
+        allowNull: false,
+        validate: {
+          min: 0
+        }
+      },
+
+      profit: {
+        type: DataTypes.FLOAT,
+        allowNull: false
+      },
+
+      productId: {
+        type: DataTypes.INTEGER,
+        allowNull: false
+      },
+
+      shopkeeperId: {
+        type: DataTypes.INTEGER,
+        allowNull: false
+      }
+    },
+    {
+      tableName: "Sales",
+      timestamps: true
+    }
+  );
+
+  // ================= ASSOCIATIONS =================
   Sale.associate = (models) => {
-    // Sale belongs to Product
     Sale.belongsTo(models.Product, {
       foreignKey: "productId"
     });
 
-    // Sale belongs to Shopkeeper (User)
     Sale.belongsTo(models.User, {
       foreignKey: "shopkeeperId"
     });

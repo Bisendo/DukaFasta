@@ -2,13 +2,12 @@ import React, { useEffect, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useNavigate } from "react-router-dom";
 
-import Back01 from "../assets/back02.jpg";
-import Back02 from "../assets/back01.jpg";
+import Back01 from "../assets/1.jpg";
 
 import Logo from "../assets/logo.png";
 
-const TEXT = "Welcome to DukaFasta";
-const BACKGROUNDS = [Back01,Back02];
+const TEXT = "Welcome to BIE BRAND";
+const BACKGROUNDS = [Back01];
 
 const Landing = () => {
   const navigate = useNavigate();
@@ -35,7 +34,7 @@ const Landing = () => {
         <div className="absolute top-5 left-6 flex items-center gap-2">
           <img src={Logo} alt="Logo" className="h-10 w-auto object-contain rounded" />
           <span className="font-bold text-lg hidden sm:block">
-            DukaFasta
+            BIE BRAND
           </span>
         </div>
 
@@ -62,7 +61,7 @@ const Landing = () => {
             className="text-sm sm:text-base md:text-lg text-gray-200 mb-8"
           >
             Manage stock, track products, and control your business operations
-            faster and smarter using our modern DukaFasta platform.
+            faster and smarter using our modern BIE BRAND platform.
           </motion.p>
 
           {/* BUTTONS */}

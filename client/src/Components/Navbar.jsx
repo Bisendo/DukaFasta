@@ -227,8 +227,7 @@ function Navbar() {
               />
 
               <Link to="/" className="text-2xl font-bold">
-                DukaFasta
-              </Link>
+BIE BRAND              </Link>
             </div>
 
             {/* Desktop Links */}

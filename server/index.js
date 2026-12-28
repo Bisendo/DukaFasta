@@ -349,6 +349,34 @@ try {
     );
 }
 
+//=====================================================
+// EXPENSES ROUTES
+//=====================================================
+
+try {
+
+    const expensesRouter =
+        require("./routes/Expenses");
+
+    app.use(
+        "/expenses",
+        expensesRouter
+    );
+
+    console.log(
+        "✅ Expenses routes loaded at /expenses"
+    );
+
+} catch (error) {
+
+    console.error(
+        "❌ Failed to load Expenses routes:",
+        error.message
+    );
+}
+
+
+
 // =====================================================
 // SALES ROUTES
 // =====================================================
@@ -1052,106 +1080,53 @@ async function initializeDatabase() {
 // EMAIL STARTUP CHECK
 // =====================================================
 
+
+// =====================================================
+// EMAIL SERVICE STARTUP CHECK
+// =====================================================
+
 async function verifyEmailService() {
 
     console.log("");
-    console.log(
-        "========================================"
-    );
-    console.log(
-        "EMAIL SERVICE STARTUP CHECK"
-    );
-    console.log(
-        "========================================"
-    );
-
-    // ---------------------------------------------
-    // CHECK SERVICE
-    // ---------------------------------------------
+    console.log("========================================");
+    console.log("EMAIL SERVICE STARTUP CHECK");
+    console.log("========================================");
 
     if (!EmailService) {
-
-        console.warn(
-            "⚠️ EmailService is unavailable."
-        );
-
-        console.log(
-            "========================================"
-        );
-
+        console.warn("⚠️ EmailService is unavailable.");
         return false;
     }
 
-    // ---------------------------------------------
-    // CHECK FUNCTION
-    // ---------------------------------------------
-
+    // Check the correct exported function
     if (
-        typeof EmailService.verifySMTP !==
-        "function"
+        typeof EmailService.verifyEmailConnection !== "function"
     ) {
-
         console.warn(
-            "⚠️ EmailService.verifySMTP() is missing."
+            "⚠️ EmailService.verifyEmailConnection() is missing."
         );
-
-        console.warn(
-            "Please check Services/emailService.js"
-        );
-
-        console.log(
-            "========================================"
-        );
-
         return false;
     }
-
-    // ---------------------------------------------
-    // VERIFY GMAIL
-    // ---------------------------------------------
 
     try {
 
-        console.log(
-            "🔄 Verifying Gmail SMTP..."
-        );
+        console.log("🔄 Verifying Gmail SMTP...");
 
         const result =
-            await EmailService.verifySMTP();
+            await EmailService.verifyEmailConnection();
 
-        if (
-            result &&
-            result.success === true
-        ) {
+        if (result === true || result?.success === true) {
 
-            console.log(
-                "✅ Gmail SMTP authentication successful"
-            );
-
-            console.log(
-                "✅ Email service is ready"
-            );
-
-            console.log(
-                "========================================"
-            );
+            console.log("✅ Gmail SMTP authentication successful");
+            console.log("✅ Email service is ready");
 
             return true;
         }
 
-        console.warn(
-            "⚠️ Gmail SMTP verification failed"
-        );
+        console.warn("⚠️ Gmail SMTP verification failed.");
 
-        console.warn(
-            "Reason:",
-            result?.error ||
-                "Unknown email error"
-        );
-
-        console.log(
-            "========================================"
-        );
+        if (result?.error) {
+            console.warn("Reason:", result.error);
+        }
 
         return false;
 
@@ -1162,13 +1137,14 @@ async function verifyEmailService() {
             error.message
         );
 
-        console.log(
-            "========================================"
-        );
-
         return false;
+    } finally {
+
+        console.log("========================================");
+        console.log("");
     }
 }
+
 
 // =====================================================
 // START SERVER

@@ -1,1311 +1,1438 @@
-import React, { useState, useEffect } from "react";
+
+import React, { useState, useEffect, useCallback } from "react";
 import axios from "axios";
+import { useNavigate, useLocation } from "react-router-dom";
 import { API_BASE_URL } from "../config";
+
 import {
   FiHome,
-  FiShoppingCart,
   FiBox,
+  FiShoppingCart,
   FiUsers,
   FiHelpCircle,
   FiLogOut,
   FiMenu,
   FiX,
-  FiPlus,
-  FiRefreshCw,
-  FiUser,
-  FiCalendar,
-  FiDollarSign,
-  FiCheck,
   FiSave,
   FiTrash2,
-  FiPackage,
-  FiTrendingUp,
-  FiAlertCircle,
   FiImage,
-  FiUpload
+  FiUpload,
+  FiDollarSign,
+  FiTrendingUp,
+  FiUser,
+  FiArrowLeft,
+  FiCheckCircle,
+  FiAlertCircle,
+  FiRefreshCw,
+  FiTag,
+  FiLayers,
+  FiDroplet
 } from "react-icons/fi";
-import { useNavigate, useLocation } from "react-router-dom";
 
-// Configure Axios base URL
-axios.defaults.baseURL = API_BASE_URL;
+// ==========================================
+// CONSTANTS
+// ==========================================
+
+const DEFAULT_IMAGE =
+  "https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?w=500&h=500&fit=crop";
+
+const CATEGORIES = [
+  "T-Shirts",
+  "Shirts",
+  "Trousers",
+  "Jeans",
+  "Shorts",
+  "Hoodies",
+  "Jackets",
+  "Dresses",
+  "Skirts",
+  "Shoes",
+  "Sneakers",
+  "Caps",
+  "Accessories",
+  "Other"
+];
+
+const SIZES = [
+  "XS",
+  "S",
+  "M",
+  "M_XL",
+  "M_2XL",
+  "M_3XL",
+  "M_4XL",
+  "L",
+  "XL",
+  "XXL",
+  "XXXL",
+  "Free Size"
+];
+
+const COLORS = [
+  "Black",
+  "White",
+  "Red",
+  "Blue",
+  "Navy Blue",
+  "Green",
+  "Yellow",
+  "Orange",
+  "Pink",
+  "Purple",
+  "Brown",
+  "Grey",
+  "Beige",
+  "Cream",
+  "Maroon",
+  "Multicolor",
+  "Other"
+];
+
+const EMPTY_FORM = {
+  sku: "",
+  description: "",
+  category: "",
+  size: "",
+  color: "",
+  purchasePrice: "",
+  salesPrice: "",
+  stockQuantity: ""
+};
+
+// ==========================================
+// COMPONENT
+// ==========================================
 
 const AddProductForm = () => {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [userData, setUserData] = useState(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [currentDate, setCurrentDate] = useState("");
-  const [showSuccess, setShowSuccess] = useState(false);
-  const [image, setImage] = useState(null);
-  const [imagePreview, setImagePreview] = useState("");
-  const [authError, setAuthError] = useState("");
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Form data matches the Sequelize model exactly
-  const [formData, setFormData] = useState({
-    description: "",
-    category: "",
-    purchasePrice: "",
-    salesPrice: "",
-    stockQuantity: "",
-  });
+  // ==========================================
+  // STATE
+  // ==========================================
 
-  // Get user data from localStorage on component mount
+  const [userData, setUserData] = useState(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
+
+  const [formData, setFormData] = useState({ ...EMPTY_FORM });
+
+  const [image, setImage] = useState(null);
+  const [imagePreview, setImagePreview] = useState("");
+
+  const [errorMessage, setErrorMessage] = useState("");
+  const [successMessage, setSuccessMessage] = useState("");
+
+  // ==========================================
+  // AUTHENTICATION
+  // ==========================================
+
+  const getToken = useCallback(() => {
+    let savedUser = {};
+
+    try {
+      savedUser = JSON.parse(
+        localStorage.getItem("user") || "{}"
+      );
+    } catch {
+      savedUser = {};
+    }
+
+    return (
+      localStorage.getItem("authToken") ||
+      localStorage.getItem("accessToken") ||
+      localStorage.getItem("token") ||
+      savedUser.authToken ||
+      savedUser.accessToken ||
+      savedUser.token ||
+      ""
+    );
+  }, []);
+
+  const clearUserData = useCallback(() => {
+    [
+      "authToken",
+      "accessToken",
+      "token",
+      "user",
+      "userId",
+      "firstName",
+      "lastName",
+      "email",
+      "userType"
+    ].forEach((key) => localStorage.removeItem(key));
+
+    setUserData(null);
+  }, []);
+
   useEffect(() => {
-    // Set current date
-    const date = new Date();
-    const options = { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' };
-    setCurrentDate(date.toLocaleDateString('en-US', options));
+    let mounted = true;
 
-    // Check authentication and load user data
-    const loadUserData = async () => {
+    const loadUser = () => {
+      const token = getToken();
+
+      if (!token) {
+        navigate("/login", { replace: true });
+        return;
+      }
+
+      let savedUser = {};
+
       try {
-        // Check for access token first
-        const accessToken = localStorage.getItem("accessToken");
-        
-        if (!accessToken) {
-          console.log("No access token found, redirecting to login");
-          navigate("/login");
-          return;
-        }
+        savedUser = JSON.parse(
+          localStorage.getItem("user") || "{}"
+        );
+      } catch {
+        savedUser = {};
+      }
 
-        // Try to get user data from localStorage
-        let user = null;
-        const savedUser = localStorage.getItem("user");
-        if (savedUser) {
-          try {
-            user = JSON.parse(savedUser);
-          } catch (error) {
-            console.error("Error parsing user JSON:", error);
-          }
-        }
-        
-        // If no user in localStorage, use token data
-        if (!user) {
-          user = {
-            id: localStorage.getItem("userId") || 1,
-            email: localStorage.getItem("email") || "user@example.com",
-            userType: localStorage.getItem("userType") || "admin",
-            firstName: localStorage.getItem("firstName") || "",
-            lastName: localStorage.getItem("lastName") || "",
-            accessToken
-          };
-        }
-        
-        console.log("User data loaded:", user);
-        
-        // Set authorization header for axios
-        axios.defaults.headers.common['accessToken'] = accessToken;
-        
-        // Also set Authorization header for Bearer token support
-        axios.defaults.headers.common['Authorization'] = `Bearer ${accessToken}`;
-        
+      const user = {
+        ...savedUser,
+
+        id:
+          savedUser.id ||
+          savedUser.userId ||
+          localStorage.getItem("userId") ||
+          "",
+
+        firstName:
+          savedUser.firstName ||
+          localStorage.getItem("firstName") ||
+          "",
+
+        lastName:
+          savedUser.lastName ||
+          localStorage.getItem("lastName") ||
+          "",
+
+        email:
+          savedUser.email ||
+          localStorage.getItem("email") ||
+          "",
+
+        userType:
+          savedUser.userType ||
+          savedUser.role ||
+          localStorage.getItem("userType") ||
+          "Administrator"
+      };
+
+      if (mounted) {
         setUserData(user);
-        
-      } catch (error) {
-        console.error("Error loading user data:", error);
-        setAuthError("Failed to load user data. Please login again.");
-        clearUserData();
-        navigate("/login");
+        setAuthLoading(false);
       }
     };
 
-    loadUserData();
-  }, [navigate]);
+    loadUser();
 
-  const clearUserData = () => {
-    localStorage.removeItem("accessToken");
-    localStorage.removeItem("user");
-    localStorage.removeItem("userId");
-    localStorage.removeItem("firstName");
-    localStorage.removeItem("lastName");
-    localStorage.removeItem("email");
-    localStorage.removeItem("userType");
-    setUserData(null);
-    delete axios.defaults.headers.common['accessToken'];
-    delete axios.defaults.headers.common['Authorization'];
+    return () => {
+      mounted = false;
+    };
+  }, [getToken, navigate]);
+
+  // ==========================================
+  // USER INFORMATION
+  // ==========================================
+
+  const getFullName = () => {
+    return [
+      userData?.firstName,
+      userData?.lastName
+    ]
+      .filter(Boolean)
+      .join(" ");
   };
 
-  // Define menu items
-  const menuItems = [
-    {
-      icon: <FiHome />,
-      text: 'Dashboard',
-      path: '/owner-dashboard',
-      active: location.pathname === '/owner-dashboard',
-      requiresAuth: true
-    },
-    {
-      icon: <FiShoppingCart />,
-      text: 'Sales',
-      path: '/sales',
-      active: location.pathname === '/sales',
-      requiresAuth: true
-    },
-    {
-      icon: <FiBox />,
-      text: 'Products',
-      path: '/products',
-      active: location.pathname === '/products' || location.pathname === '/add-product',
-      requiresAuth: true
-    },
-    {
-      icon: <FiUsers />,
-      text: 'Users',
-      path: '/users',
-      active: location.pathname === '/users',
-      requiresAuth: true
-    },
-    {
-      icon: <FiHelpCircle />,
-      text: 'Help & Support',
-      path: '/help',
-      active: location.pathname === '/help',
-      requiresAuth: false
-    },
-    {
-      icon: <FiLogOut />,
-      text: 'Logout',
-      path: '/login',
-      active: false,
-      isLogout: true
-    },
-  ];
-
-  // Categories for dropdown
-  const categories = [
-    "Electronics",
-    "Clothing & Fashion",
-    "Home & Kitchen",
-    "Books & Stationery",
-    "Sports & Outdoors",
-    "Health & Beauty",
-    "Toys & Games",
-    "Automotive",
-    "Food & Beverages",
-    "Office Supplies",
-    "Garden & Outdoor",
-    "Pet Supplies"
-  ];
-
-  // Helper functions for user data
-  const getUserFullName = () => {
-    if (!userData) return "";
-    
-    const firstName = userData.firstName || '';
-    const lastName = userData.lastName || '';
-    
-    if (firstName && lastName) {
-      return `${firstName} ${lastName}`.trim();
-    }
-    
-    return firstName || lastName || "";
+  const getDisplayName = () => {
+    return (
+      getFullName() ||
+      userData?.businessName ||
+      userData?.email?.split("@")[0] ||
+      "Admin"
+    );
   };
 
-  const getUserDisplayName = () => {
-    const fullName = getUserFullName();
-    
-    if (fullName) {
-      return fullName;
-    }
-    
-    if (userData?.email) {
-      return userData.email.split('@')[0];
-    }
-    
-    return "Admin";
+  const getRole = () => {
+    const role = String(
+      userData?.userType ||
+      userData?.role ||
+      "Administrator"
+    ).toLowerCase();
+
+    if (role === "admin") return "Administrator";
+
+    return role.charAt(0).toUpperCase() + role.slice(1);
   };
 
-  const getUserRole = () => {
-    if (!userData) return "Administrator";
-    
-    const userType = userData.userType || userData.role;
-    
-    switch(userType?.toLowerCase()) {
-      case 'storekeeper':
-        return "Storekeeper";
-      case 'shopkeeper':
-        return "Shopkeeper";
-      case 'admin':
-        return "Administrator";
-      case 'user':
-        return "User";
-      default:
-        return userType || "Administrator";
-    }
-  };
+  const getInitials = () => {
+    const name = getFullName();
 
-  const getUserInitials = () => {
-    if (!userData) return "U";
-    
-    const firstName = userData.firstName || '';
-    const lastName = userData.lastName || '';
-    
-    if (firstName && lastName) {
-      return `${firstName.charAt(0)}${lastName.charAt(0)}`.toUpperCase();
-    } else if (firstName) {
-      return firstName.charAt(0).toUpperCase();
-    } else if (lastName) {
-      return lastName.charAt(0).toUpperCase();
-    } else if (userData.email) {
-      return userData.email.charAt(0).toUpperCase();
-    }
-    
-    return "U";
-  };
-
-  const hasUserName = () => {
-    return userData && (userData.firstName || userData.lastName);
-  };
-
-  const handleNavigation = (item) => {
-    if (item.isLogout) {
-      clearUserData();
-      navigate('/login');
-      setSidebarOpen(false);
-      return;
+    if (name) {
+      return name
+        .split(" ")
+        .map((part) => part[0])
+        .join("")
+        .slice(0, 2)
+        .toUpperCase();
     }
 
-    const accessToken = localStorage.getItem("accessToken");
-    
-    if (item.requiresAuth && !accessToken) {
-      console.log("Access token missing for protected route:", item.path);
-      navigate('/login');
-      setSidebarOpen(false);
-      return;
-    }
-
-    navigate(item.path);
-    setSidebarOpen(false);
+    return userData?.email?.[0]?.toUpperCase() || "B";
   };
+
+  // ==========================================
+  // FORM HANDLING
+  // ==========================================
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
-    setFormData(prev => ({
-      ...prev,
+
+    setFormData((previous) => ({
+      ...EMPTY_FORM,
+      ...previous,
       [name]: value
     }));
+
+    setErrorMessage("");
+    setSuccessMessage("");
   };
 
+  // ==========================================
+  // IMAGE UPLOAD
+  // ==========================================
+
   const handleImageUpload = (e) => {
-    const file = e.target.files[0];
-    if (file) {
-      // Validate file type
-      if (!file.type.startsWith('image/')) {
-        alert('Please select an image file (JPEG, PNG, etc.)');
-        return;
-      }
-      
-      // Validate file size (max 5MB)
-      if (file.size > 5 * 1024 * 1024) {
-        alert('Image size should be less than 5MB');
-        return;
-      }
-      
-      setImage(file);
-      setImagePreview(URL.createObjectURL(file));
+    const file = e.target.files?.[0];
+
+    if (!file) return;
+
+    const allowedTypes = [
+      "image/jpeg",
+      "image/png",
+      "image/webp",
+      "image/gif"
+    ];
+
+    if (!allowedTypes.includes(file.type)) {
+      setErrorMessage(
+        "Please select a JPG, PNG, WEBP or GIF image."
+      );
+      e.target.value = "";
+      return;
     }
+
+    if (file.size > 5 * 1024 * 1024) {
+      setErrorMessage("Image must not exceed 5MB.");
+      e.target.value = "";
+      return;
+    }
+
+    setImage(file);
+    setImagePreview(URL.createObjectURL(file));
+
+    setErrorMessage("");
+    setSuccessMessage("");
   };
 
   const removeImage = () => {
-    if (imagePreview) {
-      URL.revokeObjectURL(imagePreview);
-    }
     setImage(null);
     setImagePreview("");
   };
 
-  const calculateProfit = () => {
-    const purchase = parseFloat(formData.purchasePrice) || 0;
-    const sales = parseFloat(formData.salesPrice) || 0;
-    if (purchase > 0 && sales > 0) {
-      const profit = sales - purchase;
-      const margin = (profit / purchase * 100).toFixed(1);
-      return { profit, margin };
-    }
-    return { profit: 0, margin: 0 };
-  };
-
-  const { profit, margin } = calculateProfit();
-
-  const calculateStockValue = () => {
-    const quantity = parseInt(formData.stockQuantity) || 0;
-    const purchase = parseFloat(formData.purchasePrice) || 0;
-    const sales = parseFloat(formData.salesPrice) || 0;
-    
-    const totalPurchaseValue = quantity * purchase;
-    const totalSalesValue = quantity * sales;
-    const totalProfit = quantity * profit;
-    
-    return { totalPurchaseValue, totalSalesValue, totalProfit };
-  };
-
-  // Save product to database using Axios
-  const saveProductToDatabase = async (productData) => {
-    try {
-      console.log("Sending product data to API:", productData);
-      
-      // Get fresh token from localStorage
-      const accessToken = localStorage.getItem("accessToken");
-      if (!accessToken) {
-        throw new Error("No access token found. Please login again.");
-      }
-      
-      // Create axios instance with fresh headers
-      const axiosInstance = axios.create({
-        baseURL: API_BASE_URL,
-        headers: {
-          'accessToken': accessToken,
-          'Authorization': `Bearer ${accessToken}`,
-        }
-      });
-      
-      // Add userId to product data from userData
-      const productDataWithUser = {
-        ...productData,
-        userId: userData?.id || localStorage.getItem("userId")
-      };
-      
-      // For FormData with file upload
-      if (image) {
-        const formDataToSend = new FormData();
-        
-        // Append all product data fields
-        Object.keys(productDataWithUser).forEach(key => {
-          if (productDataWithUser[key] !== undefined && productDataWithUser[key] !== null) {
-            formDataToSend.append(key, productDataWithUser[key]);
-          }
-        });
-        
-        // Append image file
-        formDataToSend.append('image', image);
-        
-        console.log("Sending FormData with image...");
-        const response = await axiosInstance.post('/products', formDataToSend, {
-          headers: {
-            'Content-Type': 'multipart/form-data',
-          }
-        });
-        return response.data;
-      } else {
-        // For JSON data without file
-        console.log("Sending JSON data without image...");
-        const response = await axiosInstance.post('/products', productDataWithUser, {
-          headers: {
-            'Content-Type': 'application/json',
-          }
-        });
-        return response.data;
-      }
-    } catch (error) {
-      console.error("Axios error details:", error);
-      
-      if (error.response) {
-        const { status, data } = error.response;
-        console.error("Server response error:", data);
-        
-        if (status === 401) {
-          // Token expired or invalid
-          setAuthError("Session expired. Please login again.");
-          clearUserData();
-          throw new Error("Session expired. Please login again.");
-        } else if (status === 403) {
-          // Forbidden - user doesn't have permission
-          throw new Error("You don't have permission to add products.");
-        } else if (data && data.error) {
-          // Server sent specific error message
-          throw new Error(data.error);
-        } else if (data && data.message) {
-          throw new Error(data.message);
-        } else {
-          throw new Error(`Server error: ${status}`);
-        }
-      } else if (error.request) {
-        // The request was made but no response was received
-        throw new Error("No response received from server. Please check your connection.");
-      } else {
-        // Something happened in setting up the request that triggered an Error
-        throw new Error(error.message || "Error setting up request");
-      }
-    }
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    
-    // Clear any previous auth errors
-    setAuthError("");
-    
-    // Validate form
-    const requiredFields = ['description', 'category', 'purchasePrice', 'salesPrice', 'stockQuantity'];
-    const missingFields = requiredFields.filter(field => {
-      const value = formData[field];
-      return value === undefined || value === null || value === "";
-    });
-    
-    if (missingFields.length > 0) {
-      alert(`Please fill in all required fields: ${missingFields.join(', ')}`);
-      return;
-    }
-
-    // Validate that stock quantity is a valid integer
-    const stockQty = parseInt(formData.stockQuantity);
-    if (isNaN(stockQty) || stockQty < 0) {
-      alert("Please enter a valid stock quantity (non-negative integer)");
-      return;
-    }
-
-    // Validate that prices are valid numbers
-    const purchasePrice = parseFloat(formData.purchasePrice);
-    const salesPrice = parseFloat(formData.salesPrice);
-    
-    if (isNaN(purchasePrice) || purchasePrice < 0) {
-      alert("Please enter a valid purchase price (non-negative number)");
-      return;
-    }
-
-    if (isNaN(salesPrice) || salesPrice < 0) {
-      alert("Please enter a valid sales price (non-negative number)");
-      return;
-    }
-
-    // Validate that sales price is higher than purchase price
-    if (salesPrice <= purchasePrice) {
-      alert("Sales price should be higher than purchase price to make a profit");
-      return;
-    }
-
-    try {
-      setIsLoading(true);
-      
-      // Prepare product data for database
-      const productData = {
-        description: formData.description,
-        category: formData.category,
-        purchasePrice: purchasePrice,
-        salesPrice: salesPrice,
-        stockQuantity: stockQty,
-      };
-      
-      console.log("Product data to send:", productData);
-      console.log("User ID:", userData?.id);
-      
-      // Save to database using Axios
-      const savedProduct = await saveProductToDatabase(productData);
-      
-      console.log("Product saved successfully:", savedProduct);
-      
-      // Show success message
-      setShowSuccess(true);
-      setIsLoading(false);
-      
-      // Reset form
-      setFormData({
-        description: "",
-        category: "",
-        purchasePrice: "",
-        salesPrice: "",
-        stockQuantity: "",
-      });
-      
-      // Clean up image preview
+  useEffect(() => {
+    return () => {
       if (imagePreview) {
         URL.revokeObjectURL(imagePreview);
       }
-      setImage(null);
-      setImagePreview("");
-      
-      // Navigate to products page after delay
-      setTimeout(() => {
-        setShowSuccess(false);
-        navigate("/products");
-      }, 3000);
-      
-    } catch (error) {
-      console.error('Error saving product:', error);
-      
-      // Check if it's an authentication error
-      if (error.message.includes("Session expired") || 
-          error.message.includes("not logged in") || 
-          error.message.includes("token")) {
-        setAuthError(error.message);
-        alert(`${error.message} Redirecting to login...`);
-        setTimeout(() => {
-          clearUserData();
-          navigate("/login");
-        }, 2000);
+    };
+  }, [imagePreview]);
+
+  // ==========================================
+  // FINANCIAL CALCULATIONS
+  // ==========================================
+
+  const purchasePrice =
+    Number(formData?.purchasePrice) || 0;
+
+  const salesPrice =
+    Number(formData?.salesPrice) || 0;
+
+  const quantity =
+    Number(formData?.stockQuantity) || 0;
+
+  const profit = salesPrice - purchasePrice;
+
+  const margin =
+    purchasePrice > 0
+      ? ((profit / purchasePrice) * 100).toFixed(1)
+      : "0.0";
+
+  const totalPurchaseValue = purchasePrice * quantity;
+  const totalSalesValue = salesPrice * quantity;
+  const totalProfit = profit * quantity;
+
+  const formatCurrency = (amount) =>
+    new Intl.NumberFormat("en-TZ", {
+      style: "currency",
+      currency: "TZS",
+      maximumFractionDigits: 0
+    }).format(Number(amount) || 0);
+
+  // ==========================================
+  // NAVIGATION
+  // ==========================================
+
+  const handleNavigation = (path) => {
+    if (!getToken()) {
+      navigate("/login", { replace: true });
+      return;
+    }
+
+    navigate(path);
+    setSidebarOpen(false);
+  };
+
+  const handleLogout = () => {
+    clearUserData();
+    navigate("/login", { replace: true });
+  };
+
+  const menuItems = [
+    { label: "Dashboard", path: "/owner-dashboard", icon: FiHome },
+    { label: "Expenses", path: "/owner/expenses", icon: FiShoppingCart },
+    { label: "Products", path: "/owner/products", icon: FiBox },
+    { label: "Shopkeepers", path: "/owner/users", icon: FiUsers },
+    { label: "Help & Support", path: "/owner/help", icon: FiHelpCircle }
+  ];
+
+  // ==========================================
+  // RESET FORM
+  // ==========================================
+
+  const clearForm = () => {
+    setFormData({ ...EMPTY_FORM });
+    removeImage();
+    setErrorMessage("");
+    setSuccessMessage("");
+  };
+
+  // ==========================================
+  // SAVE PRODUCT
+  // ==========================================
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+
+    setErrorMessage("");
+    setSuccessMessage("");
+
+    // Always normalize form values before using them.
+    // This prevents undefined.trim() errors.
+
+    const safeForm = {
+      ...EMPTY_FORM,
+      ...(formData || {})
+    };
+
+    const description = String(
+      safeForm.description ?? ""
+    ).trim();
+
+    const sku = String(
+      safeForm.sku ?? ""
+    ).trim();
+
+    const category = String(
+      safeForm.category ?? ""
+    ).trim();
+
+    const size = String(
+      safeForm.size ?? ""
+    ).trim();
+
+    const color = String(
+      safeForm.color ?? ""
+    ).trim();
+
+    const purchasePriceValue = String(
+      safeForm.purchasePrice ?? ""
+    ).trim();
+
+    const salesPriceValue = String(
+      safeForm.salesPrice ?? ""
+    ).trim();
+
+    const quantityValue = String(
+      safeForm.stockQuantity ?? ""
+    ).trim();
+
+    const purchasePriceNumber = Number(purchasePriceValue);
+    const salesPriceNumber = Number(salesPriceValue);
+    const quantityNumber = Number(quantityValue);
+
+    // Authentication
+
+    const token = getToken();
+
+    if (!token) {
+      clearUserData();
+      navigate("/login", { replace: true });
+      return;
+    }
+
+    // API validation
+
+    if (!API_BASE_URL) {
+      setErrorMessage(
+        "API_BASE_URL is missing. Please check your config.js."
+      );
+      return;
+    }
+
+    // Required fields
+
+    if (
+      !description ||
+      !category ||
+      !size ||
+      !color ||
+      purchasePriceValue === "" ||
+      salesPriceValue === "" ||
+      quantityValue === ""
+    ) {
+      setErrorMessage(
+        "Please complete all required product fields."
+      );
+      return;
+    }
+
+    // User ID validation
+
+    if (!userData?.id) {
+      setErrorMessage(
+        "Your account ID is missing. Please sign in again."
+      );
+      return;
+    }
+
+    // Price validation
+
+    if (
+      !Number.isFinite(purchasePriceNumber) ||
+      !Number.isFinite(salesPriceNumber) ||
+      purchasePriceNumber < 0 ||
+      salesPriceNumber < 0
+    ) {
+      setErrorMessage(
+        "Please enter valid product prices."
+      );
+      return;
+    }
+
+    // Quantity validation
+
+    if (
+      !Number.isInteger(quantityNumber) ||
+      quantityNumber < 0
+    ) {
+      setErrorMessage(
+        "Stock quantity must be a non-negative whole number."
+      );
+      return;
+    }
+
+    // Selling price validation
+
+    if (salesPriceNumber <= purchasePriceNumber) {
+      setErrorMessage(
+        "Selling price must be higher than purchase price."
+      );
+      return;
+    }
+
+    // Prevent duplicate submissions
+
+    if (isLoading) return;
+
+    try {
+      setIsLoading(true);
+
+      // Product data matches Sequelize Product model.
+
+      const productData = {
+        sku: sku || null,
+        description,
+        category,
+        size,
+        color,
+        purchasePrice: purchasePriceNumber,
+        salesPrice: salesPriceNumber,
+        stockQuantity: quantityNumber,
+        userId: userData.id
+      };
+
+      const config = {
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
+      };
+
+      let response;
+
+      if (image) {
+        const payload = new FormData();
+
+        Object.entries(productData).forEach(([key, value]) => {
+          if (value !== null && value !== undefined) {
+            payload.append(key, String(value));
+          }
+        });
+
+        // Must match your backend Multer field name.
+        payload.append("image", image);
+
+        response = await axios.post(
+          `${API_BASE_URL}/products`,
+          payload,
+          config
+        );
       } else {
-        alert(`Failed to save product: ${error.message}`);
+        response = await axios.post(
+          `${API_BASE_URL}/products`,
+          productData,
+          {
+            ...config,
+            headers: {
+              ...config.headers,
+              "Content-Type": "application/json"
+            }
+          }
+        );
       }
-      
+
+      console.log("Product saved:", response.data);
+
+      setSuccessMessage(
+        "Your product has been successfully added to BIE STORE!"
+      );
+
+      setFormData({ ...EMPTY_FORM });
+      removeImage();
+
+    } catch (error) {
+      console.error("Add product error:", error);
+
+      if (error.response?.status === 401) {
+        clearUserData();
+        navigate("/login", { replace: true });
+        return;
+      }
+
+      setErrorMessage(
+        error.response?.data?.error ||
+        error.response?.data?.message ||
+        error.message ||
+        "Failed to save product. Please try again."
+      );
+
+    } finally {
       setIsLoading(false);
     }
   };
 
-  const clearForm = () => {
-    setFormData({
-      description: "",
-      category: "",
-      purchasePrice: "",
-      salesPrice: "",
-      stockQuantity: "",
-    });
-    
-    // Clean up image preview
-    if (imagePreview) {
-      URL.revokeObjectURL(imagePreview);
-    }
-    setImage(null);
-    setImagePreview("");
-  };
+  // ==========================================
+  // INPUT STYLE
+  // ==========================================
 
-  const handleRefresh = () => {
-    setIsLoading(true);
-    setTimeout(() => setIsLoading(false), 1000);
-  };
+  const inputClass =
+    "w-full px-4 py-3 rounded-xl border border-gray-200 bg-white outline-none transition focus:border-[#D9A85A] focus:ring-2 focus:ring-[#D9A85A]/20";
 
-  const formatCurrency = (value) => {
-    return new Intl.NumberFormat("en-US").format(value) + " Tsh";
-  };
+  // ==========================================
+  // LOADING
+  // ==========================================
 
-  // If no user data, show loading
-  if (!userData) {
+  if (authLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-gray-50 to-gray-100">
+      <div className="min-h-screen bg-[#F8F7F4] flex items-center justify-center">
         <div className="text-center">
-          <div className="animate-spin rounded-full h-14 w-14 border-4 border-blue-600 border-t-transparent mx-auto"></div>
-          <p className="mt-4 text-gray-700 font-medium">Loading product form...</p>
-          <p className="text-sm text-gray-500 mt-2">Please wait while we verify your session</p>
-          <button
-            onClick={() => navigate('/login')}
-            className="mt-6 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-          >
-            Go to Login
-          </button>
+          <div className="w-12 h-12 border-4 border-[#D9A85A] border-t-transparent rounded-full animate-spin mx-auto" />
+          <p className="mt-4 text-sm font-semibold text-gray-600">
+            Preparing BIE STORE...
+          </p>
         </div>
       </div>
     );
   }
 
-  const { totalPurchaseValue, totalSalesValue, totalProfit } = calculateStockValue();
+  if (!userData) return null;
+
+  // ==========================================
+  // MAIN PAGE
+  // ==========================================
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100">
-      {/* Authentication Error Banner */}
-      {authError && (
-        <div className="fixed top-0 left-0 right-0 z-50 bg-red-600 text-white p-4 shadow-lg">
-          <div className="container mx-auto flex items-center justify-between">
-            <div className="flex items-center">
-              <FiAlertCircle className="mr-3" size={24} />
-              <span className="font-semibold">{authError}</span>
-            </div>
-            <button
-              onClick={() => {
-                setAuthError("");
-                clearUserData();
-                navigate("/login");
-              }}
-              className="bg-white text-red-600 px-4 py-2 rounded-lg font-semibold hover:bg-red-50"
-            >
-              Login Again
-            </button>
-          </div>
-        </div>
-      )}
+    <div className="min-h-screen bg-[#F8F7F4] text-[#27251F]">
 
-      {/* Success Popup */}
-      {showSuccess && (
-        <div className="fixed inset-0 bg-black bg-opacity-70 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full">
-            <div className="p-8 text-center">
-              <div className="w-20 h-20 bg-gradient-to-r from-green-400 to-emerald-500 rounded-full flex items-center justify-center mx-auto mb-6 shadow-lg">
-                <FiCheck className="text-white" size={36} />
-              </div>
-              <h3 className="text-2xl font-bold text-gray-800 mb-3">Product Added Successfully!</h3>
-              <p className="text-gray-600 mb-2">
-                Added by: <span className="font-semibold text-gray-800">{getUserFullName() || getUserDisplayName()}</span>
-              </p>
-              <p className="text-gray-600 mb-2">
-                Role: <span className="font-semibold text-blue-600">{getUserRole()}</span>
-              </p>
-              <div className="my-6 p-4 bg-gradient-to-r from-blue-50 to-emerald-50 rounded-xl border border-emerald-100">
-                <p className="text-gray-700 font-medium">
-                  Product has been saved to inventory
-                </p>
-                <p className="text-sm text-gray-600 mt-2">
-                  User ID: <span className="font-mono font-bold">{userData?.id}</span>
-                </p>
-              </div>
-              <p className="text-gray-600 mb-6">
-                You will be redirected to the products page shortly.
-              </p>
-              <button
-                onClick={() => {
-                  setShowSuccess(false);
-                  navigate("/products");
-                }}
-                className="w-full px-6 py-3 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-semibold rounded-xl hover:from-blue-700 hover:to-blue-800 shadow-md hover:shadow-lg transition-all"
-              >
-                View Products
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Mobile Menu Button */}
-      <button
-        onClick={() => setSidebarOpen(!sidebarOpen)}
-        className="lg:hidden fixed top-4 left-4 z-50 p-3 bg-gradient-to-r from-blue-600 to-blue-700 text-white rounded-xl shadow-lg hover:shadow-xl transition-all"
-      >
-        {sidebarOpen ? <FiX size={24} /> : <FiMenu size={24} />}
-      </button>
-
-      {/* Overlay for mobile */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 bg-black bg-opacity-50 z-40 lg:hidden"
+          className="fixed inset-0 bg-black/50 z-40 lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
       )}
 
-      <div className="flex">
+      <div className="flex min-h-screen">
+
         {/* SIDEBAR */}
-        <aside className={`
-          fixed lg:static inset-y-0 left-0 z-40 w-72 bg-gradient-to-b from-blue-900 to-blue-800 text-white p-6
-          transform transition-transform duration-300 ease-in-out overflow-y-auto
-          ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
-          lg:translate-x-0
-        `}>
-          <div className="flex items-center justify-between mb-10">
+
+        <aside
+          className={`
+            fixed inset-y-0 left-0 z-50 w-[270px]
+            bg-[#201F1B] text-white flex flex-col
+            transition-transform duration-300
+            lg:translate-x-0 lg:static lg:shrink-0
+            ${sidebarOpen ? "translate-x-0" : "-translate-x-full"}
+          `}
+        >
+          <div className="px-7 py-8 border-b border-white/10 flex justify-between items-center">
             <div>
-              <h2 className="text-2xl font-bold tracking-tight">IMS PRO</h2>
-              <p className="text-blue-200 text-xs mt-1">Inventory Management</p>
+              <h1 className="text-3xl font-black tracking-[0.18em]">
+                BIE<span className="text-[#D9A85A]">.</span>
+              </h1>
+              <p className="text-[10px] uppercase tracking-[0.25em] text-gray-400 mt-1">
+                Store management
+              </p>
             </div>
+
             <button
+              type="button"
               onClick={() => setSidebarOpen(false)}
-              className="lg:hidden p-2 hover:bg-blue-700 rounded-lg transition-colors"
+              className="lg:hidden"
+              aria-label="Close menu"
             >
-              <FiX size={20} />
+              <FiX size={22} />
             </button>
           </div>
 
-          {/* User Profile in Sidebar */}
-          <div className="flex items-center gap-4 mb-8 p-4 bg-gradient-to-r from-blue-800 to-blue-700 rounded-xl shadow-lg">
-            <div className="w-14 h-14 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center font-bold text-xl shadow-md">
-              {getUserInitials()}
+          <div className="mx-5 mt-7 p-4 rounded-2xl bg-white/5 border border-white/10 flex items-center gap-3">
+            <div className="w-11 h-11 rounded-full bg-[#D9A85A] text-[#201F1B] flex items-center justify-center font-black">
+              {getInitials()}
             </div>
-            <div className="flex-1 min-w-0">
-              <p className="font-bold text-lg truncate">{getUserDisplayName()}</p>
-              {hasUserName() && (
-                <p className="text-blue-100 text-sm truncate opacity-90">
-                  {getUserFullName()}
-                </p>
-              )}
-              <p className="text-xs text-blue-300 mt-1 px-2 py-1 bg-blue-900 bg-opacity-50 rounded-full inline-block">
-                {getUserRole()}
+
+            <div className="min-w-0">
+              <p className="font-bold text-sm truncate">
+                {getDisplayName()}
+              </p>
+              <p className="text-xs text-gray-400 mt-1">
+                {getRole()}
               </p>
             </div>
           </div>
 
-          <nav className="space-y-1">
-            {menuItems.map((item, index) => (
-              <MenuItem
-                key={index}
-                icon={item.icon}
-                text={item.text}
-                active={item.active}
-                onClick={() => handleNavigation(item)}
-                isLogout={item.isLogout}
-              />
-            ))}
+          <nav className="flex-1 px-4 mt-8 space-y-2">
+            <p className="px-4 mb-3 text-[10px] uppercase tracking-widest text-gray-500 font-bold">
+              Main menu
+            </p>
+
+            {menuItems.map((item) => {
+              const Icon = item.icon;
+
+              const active =
+                item.path === "/products"
+                  ? location.pathname.startsWith("/products") ||
+                    location.pathname.startsWith("/add-product")
+                  : location.pathname === item.path;
+
+              return (
+                <button
+                  key={item.path}
+                  type="button"
+                  onClick={() => handleNavigation(item.path)}
+                  className={`
+                    w-full flex items-center gap-4 px-4 py-3.5 rounded-xl
+                    text-sm font-medium transition
+                    ${
+                      active
+                        ? "bg-[#D9A85A] text-[#201F1B]"
+                        : "text-gray-400 hover:text-white hover:bg-white/5"
+                    }
+                  `}
+                >
+                  <Icon size={19} />
+                  {item.label}
+                </button>
+              );
+            })}
           </nav>
 
-          <div className="mt-8 p-4 bg-blue-900 bg-opacity-30 rounded-xl">
-            <p className="text-xs text-blue-200 mb-2 font-medium">Session Status:</p>
-            <div className="space-y-1">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-blue-300">Token:</span>
-                <span className={localStorage.getItem("accessToken") ? "text-green-300" : "text-red-300"}>
-                  {localStorage.getItem("accessToken") ? "✓ Valid" : "✗ Missing"}
-                </span>
-              </div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-blue-300">User ID:</span>
-                <span className="text-blue-200">{userData?.id || "N/A"}</span>
-              </div>
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-blue-300">User Type:</span>
-                <span className="text-blue-200">{getUserRole()}</span>
-              </div>
+          <div className="p-5 border-t border-white/10">
+            <div className="flex items-center gap-3 text-gray-400 text-xs mb-5">
+              <FiBox size={18} />
+              BIE STORE · Clothing inventory
             </div>
-          </div>
 
-          {/* Sidebar Footer */}
-          <div className="absolute bottom-6 left-6 right-6">
-            <div className="text-center">
-              <div className="w-8 h-1 bg-blue-700 rounded-full mx-auto mb-3"></div>
-              <p className="text-blue-200 text-sm">Add Product Module</p>
-              <p className="text-blue-300 text-xs mt-1">v2.1.0 • {currentDate.split(',')[0]}</p>
-            </div>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full flex items-center gap-3 px-4 py-3 rounded-xl text-red-300 hover:bg-red-500/10 text-sm"
+            >
+              <FiLogOut size={18} />
+              Sign out
+            </button>
           </div>
         </aside>
 
         {/* MAIN CONTENT */}
-        <div className="flex-1 min-h-screen lg:ml-0 overflow-x-hidden">
-          {/* TOP BAR */}
-          <header className="bg-white shadow-sm px-4 sm:px-8 py-6">
-            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
-              <div className="flex-1">
-                <div className="flex items-center gap-3 mb-2">
-                  <div className="hidden sm:flex items-center gap-2 text-sm text-gray-500">
-                    <FiHome size={14} />
+
+        <div className="flex-1 min-w-0">
+
+          {/* HEADER */}
+
+          <header className="bg-white border-b border-gray-200 px-5 sm:px-8 py-5">
+            <div className="flex items-center justify-between gap-4">
+
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => setSidebarOpen(true)}
+                  className="lg:hidden p-2 rounded-lg hover:bg-gray-100"
+                  aria-label="Open menu"
+                >
+                  <FiMenu size={23} />
+                </button>
+
+                <div>
+                  <div className="hidden sm:flex items-center gap-2 text-xs text-gray-400 mb-2">
                     <span>Dashboard</span>
-                    <span className="mx-1">›</span>
+                    <span>/</span>
                     <span>Products</span>
-                    <span className="mx-1">›</span>
-                    <span className="text-blue-600 font-medium">Add Product</span>
+                    <span>/</span>
+                    <span className="text-[#B88A45] font-bold">
+                      Add Product
+                    </span>
                   </div>
-                </div>
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                  <div>
-                    <h1 className="text-2xl sm:text-3xl font-bold text-gray-800">Add New Product</h1>
-                    <div className="flex items-center mt-2">
-                      <FiCalendar className="h-4 w-4 text-gray-500 mr-2" />
-                      <span className="text-sm text-gray-600">{currentDate}</span>
-                    </div>
-                  </div>
-                  
-                  <div className="flex items-center space-x-3">
-                    <button
-                      onClick={handleRefresh}
-                      disabled={isLoading}
-                      className="flex items-center space-x-2 px-4 py-2.5 bg-white border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 hover:border-gray-400 transition-all shadow-sm disabled:opacity-50"
-                    >
-                      <FiRefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
-                      <span className="text-sm font-medium">Refresh</span>
-                    </button>
-                    
-                    {/* User Info Display */}
-                    <div className="flex items-center space-x-3">
-                      <div className="hidden sm:block text-right">
-                        <p className="font-semibold text-gray-800 truncate max-w-[150px]">{getUserDisplayName()}</p>
-                        <p className="text-xs text-gray-500">{getUserRole()}</p>
-                        <p className="text-xs text-green-500 font-medium mt-1">
-                          ID: {userData?.id}
-                        </p>
-                      </div>
-                      <div className="w-11 h-11 rounded-full bg-gradient-to-br from-blue-600 to-blue-700 flex items-center justify-center text-white font-bold shadow-md">
-                        {getUserInitials()}
-                      </div>
-                    </div>
-                  </div>
+
+                  <h1 className="text-xl sm:text-2xl font-black">
+                    Add New Product
+                  </h1>
                 </div>
               </div>
-            </div>
 
-            {/* Welcome Banner */}
-            <div className="mt-6 bg-gradient-to-r from-blue-600 via-blue-700 to-blue-800 rounded-2xl p-6 text-white shadow-lg">
-              <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-                <div>
-                  <h2 className="text-2xl font-bold mb-2">
-                    Add New Product, {getUserDisplayName()}! <span className="text-yellow-300">✨</span>
-                  </h2>
-                  <div className="flex items-center gap-3 mb-1">
-                    {hasUserName() && (
-                      <span className="text-blue-100 bg-blue-800 bg-opacity-50 px-3 py-1 rounded-full text-sm">
-                        {getUserFullName()}
-                      </span>
-                    )}
-                    <span className="text-blue-100 bg-blue-800 bg-opacity-50 px-3 py-1 rounded-full text-sm">
-                      {getUserRole()}
-                    </span>
-                    <span className="text-blue-100 bg-blue-800 bg-opacity-50 px-3 py-1 rounded-full text-sm">
-                      User ID: {userData?.id}
-                    </span>
-                  </div>
-                  <p className="text-blue-100">
-                    Fill in the product details below. All fields marked with <span className="text-red-300">*</span> are required.
+              <div className="flex items-center gap-3">
+                <div className="hidden sm:block text-right">
+                  <p className="text-sm font-bold">
+                    {getDisplayName()}
+                  </p>
+                  <p className="text-xs text-gray-400">
+                    {getRole()}
                   </p>
                 </div>
-                <div className="flex-shrink-0">
-                  <div className="w-16 h-16 bg-blue-500 bg-opacity-30 rounded-full flex items-center justify-center">
-                    <FiPlus size={32} className="text-white" />
-                  </div>
+
+                <div className="w-10 h-10 rounded-full bg-[#27251F] text-white flex items-center justify-center font-bold">
+                  {getInitials()}
                 </div>
               </div>
             </div>
           </header>
 
-          {/* MAIN CONTENT AREA */}
-          <main className="p-4 sm:p-6 lg:p-8">
-            <form onSubmit={handleSubmit} className="max-w-6xl mx-auto">
-              {/* Product Creator Info */}
-              <div className="bg-white rounded-2xl border border-gray-200 p-6 mb-8 shadow-sm">
-                <div className="flex items-center justify-between mb-6">
-                  <h2 className="text-xl font-bold text-gray-800 flex items-center gap-3">
-                    <div className="p-2 bg-gradient-to-r from-blue-50 to-blue-100 rounded-lg">
-                      <FiUser className="text-blue-600" size={20} />
-                    </div>
-                    Product Creator Information
-                  </h2>
-                  <span className="px-4 py-1.5 bg-gradient-to-r from-blue-100 to-blue-50 text-blue-700 rounded-full text-sm font-semibold border border-blue-200">
-                    Current Session
+          {/* PAGE BODY */}
+
+          <main className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8">
+
+            {/* INTRODUCTION */}
+
+            <section className="mb-8 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+              <div>
+                <p className="text-xs uppercase tracking-[0.25em] font-bold text-[#B88A45] mb-3">
+                  BIE STORE / INVENTORY
+                </p>
+
+                {/* <h2 className="text-3xl sm:text-4xl font-black tracking-tight">
+                  Bring your new
+                  <br />
+                  <span className="text-[#B88A45]">
+                    collection to life.
                   </span>
-                </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="flex items-center gap-4 p-4 bg-gradient-to-r from-gray-50 to-gray-100 rounded-xl border border-gray-200">
-                    <div className="w-16 h-16 rounded-full bg-gradient-to-br from-blue-600 to-blue-700 flex items-center justify-center text-white font-bold text-xl shadow-md">
-                      {getUserInitials()}
-                    </div>
-                    <div className="flex-1">
-                      <div className="flex items-center gap-3 mb-1">
-                        <p className="font-bold text-lg text-gray-800">{getUserDisplayName()}</p>
-                        <span className="text-xs bg-blue-600 text-white px-2 py-1 rounded-full">
-                          {getUserRole()}
-                        </span>
-                      </div>
-                      {hasUserName() && (
-                        <p className="text-sm text-gray-600">{getUserFullName()}</p>
-                      )}
-                      <p className="text-xs text-gray-500 mt-1">{userData?.email || "user@example.com"}</p>
-                      <p className="text-xs text-blue-600 font-medium mt-1">
-                        User ID: {userData?.id}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="p-4 bg-gradient-to-r from-gray-50 to-gray-100 rounded-xl border border-gray-200">
-                    <div className="flex items-center gap-3 mb-3">
-                      <FiCalendar className="text-blue-600" size={18} />
-                      <p className="font-semibold text-gray-800">Creation Details</p>
-                    </div>
-                    <div className="space-y-2">
-                      <div className="flex justify-between items-center">
-                        <span className="text-sm text-gray-600">Date:</span>
-                        <span className="font-medium text-gray-800">{currentDate}</span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-sm text-gray-600">Time:</span>
-                        <span className="font-medium text-gray-800">
-                          {new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                      </div>
-                      <div className="flex justify-between items-center">
-                        <span className="text-sm text-gray-600">Status:</span>
-                        <span className="px-3 py-1 bg-green-100 text-green-800 rounded-full text-xs font-semibold">
-                          Active Session
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                </h2> */}
+
+                <p className="text-sm text-gray-500 mt-3">
+                  Add clothing details, sizes, colors, images, prices and stock.
+                </p>
               </div>
 
-              {/* Product Information */}
-              <div className="bg-white rounded-2xl border border-gray-200 p-6 mb-8 shadow-sm">
-                <h2 className="text-xl font-bold text-gray-800 mb-6 flex items-center gap-3">
-                  <div className="p-2 bg-gradient-to-r from-blue-50 to-blue-100 rounded-lg">
-                    <FiPackage className="text-blue-600" size={20} />
-                  </div>
-                  Product Information
-                </h2>
-                
-                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {/* Category */}
+              <button
+                type="button"
+                onClick={() => navigate("/products")}
+                className="flex items-center justify-center gap-2 px-5 py-3 rounded-xl bg-white border border-gray-200 hover:bg-gray-50 text-sm font-bold"
+              >
+                <FiArrowLeft />
+                Back to Products
+              </button>
+            </section>
+
+            {/* SUCCESS MESSAGE */}
+
+            {successMessage && (
+              <div className="mb-6 p-5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <FiCheckCircle className="text-emerald-600" size={24} />
+
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      Category <span className="text-red-500">*</span>
+                    <p className="font-bold text-emerald-800">
+                      Product added successfully!
+                    </p>
+                    <p className="text-sm text-emerald-700 mt-1">
+                      {successMessage}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => navigate("/products")}
+                  className="px-5 py-3 rounded-xl bg-[#27251F] text-white text-sm font-bold"
+                >
+                  View Inventory
+                </button>
+              </div>
+            )}
+
+            {/* ERROR MESSAGE */}
+
+            {errorMessage && (
+              <div className="mb-6 p-4 rounded-xl bg-red-50 border border-red-200 flex items-start gap-3">
+                <FiAlertCircle className="text-red-600 mt-1" />
+
+                <p className="text-sm text-red-700 flex-1">
+                  {errorMessage}
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => setErrorMessage("")}
+                  className="text-red-500"
+                >
+                  <FiX />
+                </button>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="space-y-6">
+
+              {/* PRODUCT CREATOR */}
+
+              <section className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-7 shadow-sm">
+                <div className="flex items-center gap-3 mb-6">
+                  <div className="w-11 h-11 rounded-xl bg-[#F5EBD9] text-[#A87A36] flex items-center justify-center">
+                    <FiUser size={21} />
+                  </div>
+
+                  <div>
+                    <h3 className="font-black text-lg">
+                      Product Creator
+                    </h3>
+                    <p className="text-xs text-gray-400">
+                      Current account information
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-4 p-4 rounded-xl bg-[#FCFBF9] border border-gray-100">
+                  <div className="w-14 h-14 rounded-full bg-[#27251F] text-white flex items-center justify-center text-lg font-black">
+                    {getInitials()}
+                  </div>
+
+                  <div>
+                    <p className="font-bold">
+                      {getDisplayName()}
+                    </p>
+                    <p className="text-xs text-gray-500 mt-1">
+                      {userData.email || "Administrator"}
+                    </p>
+                    <p className="text-xs text-[#A87A36] font-semibold mt-1">
+                      {getRole()}
+                    </p>
+                  </div>
+                </div>
+              </section>
+
+              {/* PRODUCT INFORMATION */}
+
+              <section className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-7 shadow-sm">
+
+                <div className="flex items-center gap-3 mb-7">
+                  <div className="w-11 h-11 rounded-xl bg-[#F5EBD9] text-[#A87A36] flex items-center justify-center">
+                    <FiBox size={21} />
+                  </div>
+
+                  <div>
+                    <h3 className="font-black text-lg">
+                      Product Information
+                    </h3>
+                    <p className="text-xs text-gray-400">
+                      Enter your clothing product details.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+
+                  {/* SKU */}
+
+                  <div>
+                    <label className="block text-sm font-bold mb-2">
+                      Product SKU
+                      <span className="text-gray-400 font-normal ml-2">
+                        (Optional)
+                      </span>
                     </label>
+
+                    <div className="relative">
+                      <FiTag className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
+
+                      <input
+                        type="text"
+                        name="sku"
+                        value={formData?.sku ?? ""}
+                        onChange={handleInputChange}
+                        maxLength={100}
+                        placeholder="e.g. BIE-TSH-001"
+                        className={`${inputClass} pl-11`}
+                      />
+                    </div>
+                  </div>
+
+                  {/* CATEGORY */}
+
+                  <div>
+                    <label className="block text-sm font-bold mb-2">
+                      Product Category *
+                    </label>
+
                     <select
                       name="category"
-                      value={formData.category}
+                      value={formData?.category ?? ""}
                       onChange={handleInputChange}
-                      className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent appearance-none bg-white"
                       required
+                      className={inputClass}
                     >
-                      <option value="">Select a category</option>
-                      {categories.map((cat, idx) => (
-                        <option key={idx} value={cat}>{cat}</option>
+                      <option value="">Select category</option>
+
+                      {CATEGORIES.map((category) => (
+                        <option key={category} value={category}>
+                          {category}
+                        </option>
                       ))}
                     </select>
                   </div>
 
-                  {/* Stock Quantity */}
+                  {/* SIZE */}
+
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      Stock Quantity <span className="text-red-500">*</span>
+                    <label className="block text-sm font-bold mb-2">
+                      Product Size *
                     </label>
+
+                    <div className="relative">
+                      <FiLayers className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+
+                      <select
+                        name="size"
+                        value={formData?.size ?? ""}
+                        onChange={handleInputChange}
+                        required
+                        className={`${inputClass} pl-11`}
+                      >
+                        <option value="">Select size</option>
+
+                        {SIZES.map((size) => (
+                          <option key={size} value={size}>
+                            {size}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* COLOR */}
+
+                  <div>
+                    <label className="block text-sm font-bold mb-2">
+                      Product Color *
+                    </label>
+
+                    <div className="relative">
+                      <FiDroplet className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+
+                      <select
+                        name="color"
+                        value={formData?.color ?? ""}
+                        onChange={handleInputChange}
+                        required
+                        className={`${inputClass} pl-11`}
+                      >
+                        <option value="">Select color</option>
+
+                        {COLORS.map((color) => (
+                          <option key={color} value={color}>
+                            {color}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* STOCK */}
+
+                  <div>
+                    <label className="block text-sm font-bold mb-2">
+                      Stock Quantity *
+                    </label>
+
                     <input
                       type="number"
                       name="stockQuantity"
-                      value={formData.stockQuantity}
+                      value={formData?.stockQuantity ?? ""}
                       onChange={handleInputChange}
-                      className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                      placeholder="Enter quantity"
                       min="0"
                       step="1"
                       required
+                      placeholder="e.g. 25"
+                      className={inputClass}
                     />
-                    <p className="text-gray-500 text-sm mt-2">Number of units available in stock</p>
                   </div>
 
-                  {/* Product Description */}
-                  <div className="lg:col-span-2">
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      Description <span className="text-red-500">*</span>
+                  {/* DESCRIPTION */}
+
+                  <div className="md:col-span-2">
+                    <label className="block text-sm font-bold mb-2">
+                      Product Description *
                     </label>
+
                     <textarea
                       name="description"
-                      value={formData.description}
+                      value={formData?.description ?? ""}
                       onChange={handleInputChange}
-                      className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                      placeholder="Describe the product features, specifications, and benefits..."
-                      rows={4}
                       required
+                      maxLength={5000}
+                      rows={4}
+                      placeholder="e.g. Premium oversized cotton BIE BRAND T-shirt..."
+                      className={`${inputClass} resize-y`}
                     />
-                    <p className="text-gray-500 text-sm mt-2">
-                      Detailed descriptions help customers make informed decisions
+
+                    <p className="text-xs text-gray-400 text-right mt-1">
+                      {String(formData?.description ?? "").length}/5000 characters
                     </p>
                   </div>
+
                 </div>
-              </div>
+              </section>
 
-              {/* Product Image */}
-              <div className="bg-white rounded-2xl border border-gray-200 p-6 mb-8 shadow-sm">
-                <h2 className="text-xl font-bold text-gray-800 mb-6 flex items-center gap-3">
-                  <div className="p-2 bg-gradient-to-r from-purple-50 to-purple-100 rounded-lg">
-                    <FiImage className="text-purple-600" size={20} />
+              {/* PRODUCT IMAGE */}
+
+              <section className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-7 shadow-sm">
+
+                <div className="flex items-center gap-3 mb-6">
+                  <div className="w-11 h-11 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
+                    <FiImage size={21} />
                   </div>
-                  Product Image
-                </h2>
-                
-                <div className="space-y-6">
+
                   <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      Upload Product Image
-                    </label>
-                    <p className="text-gray-500 text-sm mb-4">
-                      Upload a single image for the product. Recommended size: 800x800px. Max file size: 5MB.
-                    </p>
-                    
-                    <div className="flex flex-col md:flex-row gap-6">
-                      {/* Image Preview */}
-                      <div className="w-full md:w-1/3">
-                        <div className="aspect-square border-2 border-dashed border-gray-300 rounded-xl overflow-hidden bg-gray-50 flex items-center justify-center">
-                          {imagePreview ? (
-                            <div className="relative w-full h-full group">
-                              <img
-                                src={imagePreview}
-                                alt="Product preview"
-                                className="w-full h-full object-cover"
-                              />
-                              <button
-                                type="button"
-                                onClick={removeImage}
-                                className="absolute top-2 right-2 w-8 h-8 bg-gradient-to-r from-red-500 to-red-600 text-white rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity duration-200 hover:scale-110 shadow-lg"
-                                title="Remove image"
-                              >
-                                <FiTrash2 size={14} />
-                              </button>
-                            </div>
-                          ) : (
-                            <div className="text-center p-8">
-                              <FiImage className="text-gray-400 mx-auto mb-3" size={48} />
-                              <p className="text-gray-500 text-sm">No image selected</p>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                      
-                      {/* Upload Area */}
-                      <div className="flex-1">
-                        <label className="block w-full h-full border-2 border-dashed border-gray-300 rounded-xl p-8 cursor-pointer hover:border-blue-500 hover:bg-blue-50 transition-all duration-200 group">
-                          <div className="flex flex-col items-center justify-center text-center">
-                            <FiUpload className="text-gray-400 group-hover:text-blue-500 mb-4" size={32} />
-                            <span className="text-lg font-medium text-gray-500 group-hover:text-blue-600 mb-2">
-                              {image ? "Replace Image" : "Click to upload"}
-                            </span>
-                            <span className="text-sm text-gray-400 mb-1">or drag and drop</span>
-                            <span className="text-xs text-gray-400">PNG, JPG, GIF up to 5MB</span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              onChange={handleImageUpload}
-                            />
-                          </div>
-                        </label>
-                        
-                        {image && (
-                          <div className="mt-4 p-4 bg-gradient-to-r from-gray-50 to-gray-100 rounded-xl">
-                            <div className="flex items-center justify-between">
-                              <div>
-                                <p className="text-sm font-medium text-gray-700">
-                                  {image.name}
-                                </p>
-                                <p className="text-xs text-gray-500">
-                                  {(image.size / 1024 / 1024).toFixed(2)} MB
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={removeImage}
-                                className="text-sm text-red-600 hover:text-red-700 font-medium"
-                              >
-                                Remove
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Pricing Information */}
-              <div className="bg-white rounded-2xl border border-gray-200 p-6 mb-8 shadow-sm">
-                <h2 className="text-xl font-bold text-gray-800 mb-6 flex items-center gap-3">
-                  <div className="p-2 bg-gradient-to-r from-green-50 to-emerald-100 rounded-lg">
-                    <FiDollarSign className="text-emerald-600" size={20} />
-                  </div>
-                  Pricing Information
-                </h2>
-                
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                  {/* Purchase Price */}
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      Purchase Price <span className="text-red-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <div className="absolute left-3 top-3 text-gray-500 font-medium">Tsh</div>
-                      <input
-                        type="number"
-                        name="purchasePrice"
-                        value={formData.purchasePrice}
-                        onChange={handleInputChange}
-                        className="w-full pl-14 pr-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                        placeholder="0.00"
-                        min="0"
-                        step="0.01"
-                        required
-                      />
-                    </div>
-                    <p className="text-gray-500 text-sm mt-2">Cost per unit from supplier</p>
-                  </div>
-
-                  {/* Sales Price */}
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-700 mb-2">
-                      Sales Price <span className="text-red-500">*</span>
-                    </label>
-                    <div className="relative">
-                      <div className="absolute left-3 top-3 text-gray-500 font-medium">Tsh</div>
-                      <input
-                        type="number"
-                        name="salesPrice"
-                        value={formData.salesPrice}
-                        onChange={handleInputChange}
-                        className="w-full pl-14 pr-4 py-3 border border-gray-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
-                        placeholder="0.00"
-                        min="0"
-                        step="0.01"
-                        required
-                      />
-                    </div>
-                    <p className="text-gray-500 text-sm mt-2">Selling price to customers</p>
-                  </div>
-                </div>
-
-                {/* Profit & Value Calculations */}
-                {(profit > 0 || margin > 0 || totalPurchaseValue > 0) && (
-                  <div className="mt-8 p-6 bg-gradient-to-r from-blue-50 to-indigo-50 rounded-2xl border border-blue-100">
-                    <h3 className="text-lg font-bold text-gray-800 mb-4 flex items-center gap-2">
-                      <FiTrendingUp className="text-blue-600" />
-                      Financial Analysis
+                    <h3 className="font-black text-lg">
+                      Product Image
                     </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                      <div className="bg-white p-4 rounded-xl border border-blue-100">
-                        <p className="text-sm text-gray-600 mb-1">Profit per Unit</p>
-                        <p className="text-xl font-bold text-green-600">
+                    <p className="text-xs text-gray-400">
+                      Upload an image to showcase your product.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+
+                  <div className="aspect-square max-w-sm w-full rounded-2xl overflow-hidden bg-[#FCFBF9] border-2 border-dashed border-gray-200 flex items-center justify-center">
+                    <img
+                      src={imagePreview || DEFAULT_IMAGE}
+                      alt="Product preview"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+
+                  <div className="flex flex-col justify-center">
+
+                    <label className="flex flex-col items-center justify-center min-h-48 p-6 rounded-2xl border-2 border-dashed border-gray-300 hover:border-[#D9A85A] hover:bg-[#FCFBF9] cursor-pointer transition">
+
+                      <FiUpload size={32} className="text-[#A87A36] mb-4" />
+
+                      <span className="font-bold text-sm">
+                        {image
+                          ? "Change product image"
+                          : "Upload product image"}
+                      </span>
+
+                      <span className="text-xs text-gray-400 mt-2">
+                        PNG, JPG, WEBP or GIF · Maximum 5MB
+                      </span>
+
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp,image/gif"
+                        onChange={handleImageUpload}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {image && (
+                      <div className="mt-4 flex items-center justify-between p-3 bg-gray-50 rounded-xl">
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold truncate">
+                            {image.name}
+                          </p>
+                          <p className="text-xs text-gray-400">
+                            {(image.size / 1024 / 1024).toFixed(2)} MB
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={removeImage}
+                          className="text-red-500 p-2"
+                          aria-label="Remove image"
+                        >
+                          <FiTrash2 />
+                        </button>
+                      </div>
+                    )}
+
+                  </div>
+                </div>
+              </section>
+
+              {/* PRICING */}
+
+              <section className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-7 shadow-sm">
+
+                <div className="flex items-center gap-3 mb-7">
+                  <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                    <FiDollarSign size={21} />
+                  </div>
+
+                  <div>
+                    <h3 className="font-black text-lg">
+                      Pricing Information
+                    </h3>
+                    <p className="text-xs text-gray-400">
+                      Set your buying and selling prices.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+
+                  <div>
+                    <label className="block text-sm font-bold mb-2">
+                      Purchase Price (TZS) *
+                    </label>
+
+                    <input
+                      type="number"
+                      name="purchasePrice"
+                      value={formData?.purchasePrice ?? ""}
+                      onChange={handleInputChange}
+                      min="0"
+                      step="0.01"
+                      required
+                      placeholder="e.g. 15000"
+                      className={inputClass}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-bold mb-2">
+                      Selling Price (TZS) *
+                    </label>
+
+                    <input
+                      type="number"
+                      name="salesPrice"
+                      value={formData?.salesPrice ?? ""}
+                      onChange={handleInputChange}
+                      min="0"
+                      step="0.01"
+                      required
+                      placeholder="e.g. 25000"
+                      className={inputClass}
+                    />
+                  </div>
+
+                </div>
+
+                {/* FINANCIAL ANALYSIS */}
+
+                {(purchasePrice > 0 || salesPrice > 0) && (
+                  <div className="mt-8 p-5 rounded-2xl bg-[#FCFBF9] border border-gray-100">
+
+                    <div className="flex items-center gap-2 mb-5">
+                      <FiTrendingUp className="text-[#A87A36]" />
+                      <h4 className="font-black">
+                        Financial Analysis
+                      </h4>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+
+                      <div className="p-4 rounded-xl bg-white border border-gray-100">
+                        <p className="text-xs text-gray-400">
+                          Profit / Unit
+                        </p>
+                        <p className={`text-lg font-black mt-2 ${
+                          profit >= 0
+                            ? "text-emerald-600"
+                            : "text-red-500"
+                        }`}>
                           {formatCurrency(profit)}
                         </p>
                       </div>
-                      <div className="bg-white p-4 rounded-xl border border-blue-100">
-                        <p className="text-sm text-gray-600 mb-1">Profit Margin</p>
-                        <p className="text-xl font-bold text-blue-600">
+
+                      <div className="p-4 rounded-xl bg-white border border-gray-100">
+                        <p className="text-xs text-gray-400">
+                          Profit Margin
+                        </p>
+                        <p className="text-lg font-black mt-2">
                           {margin}%
                         </p>
                       </div>
-                      <div className="bg-white p-4 rounded-xl border border-blue-100">
-                        <p className="text-sm text-gray-600 mb-1">Inventory Value</p>
-                        <p className="text-xl font-bold text-gray-800">
+
+                      <div className="p-4 rounded-xl bg-white border border-gray-100">
+                        <p className="text-xs text-gray-400">
+                          Total Purchase Value
+                        </p>
+                        <p className="text-lg font-black mt-2">
                           {formatCurrency(totalPurchaseValue)}
                         </p>
                       </div>
-                      <div className="bg-white p-4 rounded-xl border border-blue-100">
-                        <p className="text-sm text-gray-600 mb-1">Potential Revenue</p>
-                        <p className="text-xl font-bold text-emerald-600">
+
+                      <div className="p-4 rounded-xl bg-white border border-gray-100">
+                        <p className="text-xs text-gray-400">
+                          Potential Revenue
+                        </p>
+                        <p className="text-lg font-black text-emerald-600 mt-2">
                           {formatCurrency(totalSalesValue)}
                         </p>
                       </div>
-                    </div>
-                  </div>
-                )}
 
-                {/* Stock Status Preview */}
-                {formData.stockQuantity && (
-                  <div className="mt-6 p-4 bg-gradient-to-r from-gray-50 to-gray-100 rounded-xl border border-gray-200">
-                    <div className="flex items-center gap-3 mb-3">
-                      <FiAlertCircle className="text-gray-600" />
-                      <span className="font-semibold text-gray-700">Stock Status Preview</span>
                     </div>
-                    <div className="flex items-center gap-4">
-                      <div className={`px-4 py-2 rounded-lg font-medium ${
-                        parseInt(formData.stockQuantity) > 5 
-                          ? 'bg-green-100 text-green-800 border border-green-200'
-                          : parseInt(formData.stockQuantity) > 0
-                          ? 'bg-yellow-100 text-yellow-800 border border-yellow-200'
-                          : 'bg-red-100 text-red-800 border border-red-200'
-                      }`}>
-                        {parseInt(formData.stockQuantity) > 5 
-                          ? '🟢 Available'
-                          : parseInt(formData.stockQuantity) > 0
-                          ? '🟡 Low Stock'
-                          : '🔴 Out of Stock'
-                        }
-                      </div>
-                      <span className="text-sm text-gray-600">
-                        {formData.stockQuantity} units in stock
+
+                    <p className="text-xs text-gray-500 mt-4">
+                      Potential gross profit:
+                      <span className="font-black text-emerald-600 ml-2">
+                        {formatCurrency(totalProfit)}
                       </span>
-                    </div>
+                    </p>
+
                   </div>
                 )}
-              </div>
 
-              {/* Action Buttons */}
-              <div className="bg-white rounded-2xl border border-gray-200 p-6 shadow-sm">
-                <div className="flex flex-col sm:flex-row gap-4">
+                {/* STOCK PREVIEW */}
+
+                {formData?.stockQuantity !== "" && (
+                  <div className="mt-5 p-4 rounded-xl bg-gray-50 flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-bold">
+                        Stock Status Preview
+                      </p>
+                      <p className="text-xs text-gray-400 mt-1">
+                        {quantity} units available
+                      </p>
+                    </div>
+
+                    <span className={`px-3 py-2 rounded-full text-xs font-bold ${
+                      quantity === 0
+                        ? "bg-red-100 text-red-700"
+                        : quantity <= 5
+                        ? "bg-amber-100 text-amber-700"
+                        : "bg-emerald-100 text-emerald-700"
+                    }`}>
+                      {quantity === 0
+                        ? "Out of stock"
+                        : quantity <= 5
+                        ? "Low stock"
+                        : "In stock"}
+                    </span>
+                  </div>
+                )}
+
+              </section>
+
+              {/* ACTION BUTTONS */}
+
+              <section className="bg-white border border-gray-200 rounded-2xl p-5 sm:p-7 shadow-sm">
+
+                <div className="flex flex-col sm:flex-row gap-3">
+
                   <button
                     type="submit"
-                    disabled={isLoading}
-                    className="flex-1 flex items-center justify-center gap-3 px-8 py-4 bg-gradient-to-r from-blue-600 to-blue-700 text-white font-bold rounded-xl hover:from-blue-700 hover:to-blue-800 shadow-lg hover:shadow-xl transition-all disabled:opacity-50"
+                    disabled={isLoading || Boolean(successMessage)}
+                    className="flex-1 flex items-center justify-center gap-3 px-6 py-4 rounded-xl bg-[#27251F] text-white font-bold hover:bg-[#403D35] transition disabled:opacity-50"
                   >
                     {isLoading ? (
                       <>
-                        <div className="animate-spin rounded-full h-5 w-5 border-2 border-white border-t-transparent"></div>
-                        <span>Saving...</span>
+                        <FiRefreshCw className="animate-spin" />
+                        Saving Product...
                       </>
                     ) : (
                       <>
-                        <FiSave size={20} />
-                        <span>Save Product</span>
+                        <FiSave size={19} />
+                        Save Product
                       </>
                     )}
                   </button>
-                  
+
                   <button
                     type="button"
                     onClick={clearForm}
                     disabled={isLoading}
-                    className="flex-1 px-8 py-4 bg-white border-2 border-gray-300 text-gray-700 font-semibold rounded-xl hover:bg-gray-50 hover:border-gray-400 transition-all disabled:opacity-50"
+                    className="flex-1 flex items-center justify-center gap-3 px-6 py-4 rounded-xl border border-gray-200 font-bold hover:bg-gray-50 disabled:opacity-50"
                   >
+                    <FiTrash2 />
                     Clear Form
                   </button>
-                  
+
                   <button
                     type="button"
                     onClick={() => navigate("/products")}
                     disabled={isLoading}
-                    className="flex-1 px-8 py-4 bg-white border-2 border-blue-600 text-blue-600 font-semibold rounded-xl hover:bg-blue-50 transition-all disabled:opacity-50"
+                    className="flex-1 flex items-center justify-center gap-3 px-6 py-4 rounded-xl border border-[#D9A85A] text-[#A87A36] font-bold hover:bg-[#F5EBD9] disabled:opacity-50"
                   >
-                    Cancel & Return
+                    Cancel
                   </button>
-                </div>
-                
-                <div className="mt-6 pt-6 border-t border-gray-200">
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                    <div className="text-sm text-gray-500">
-                      <span className="font-medium">Note:</span> All fields marked with <span className="text-red-500">*</span> are required.
-                      Your product will be saved under your account: <span className="font-semibold text-gray-700">{getUserDisplayName()}</span>
-                    </div>
-                    <div className="flex items-center gap-2 text-sm text-gray-500">
-                      <FiUser className="text-gray-400" size={14} />
-                      <span>Adding as: {getUserRole()} (ID: {userData?.id})</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </form>
-          </main>
 
-          {/* FOOTER */}
-          <footer className="bg-white border-t border-gray-200 px-4 sm:px-8 py-6">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="text-gray-600 text-sm">
-                <span className="font-medium">© 2024 Inventory Management System.</span>
-                <span className="text-gray-500 ml-2">All rights reserved.</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-3 text-xs text-gray-500">
-                <span className="px-3 py-1 bg-gray-100 rounded-full">v2.1.0</span>
-                <span>•</span>
-                <span>Add Product Form</span>
-                <span>•</span>
-                <span className="flex items-center gap-1">
-                  <FiUser size={10} />
-                  {getUserDisplayName()}
-                </span>
-                <span>•</span>
-                <span className="px-2 py-1 bg-blue-100 text-blue-700 rounded-full font-medium">
-                  {getUserRole()}
-                </span>
-                <span>•</span>
-                <span>User ID: {userData?.id}</span>
-              </div>
-            </div>
-          </footer>
+                </div>
+
+                <p className="text-xs text-gray-400 text-center mt-5">
+                  All fields marked with * are required.
+                  Product information will be saved to your BIE STORE inventory.
+                </p>
+
+              </section>
+
+            </form>
+
+            {/* FOOTER */}
+
+            <footer className="mt-10 py-6 border-t border-gray-200 flex flex-col sm:flex-row justify-between gap-3 text-xs text-gray-400">
+              <p>
+                © {new Date().getFullYear()} BIE STORE. All rights reserved.
+              </p>
+
+              <p className="font-semibold tracking-wider">
+                STYLE • QUALITY • CONFIDENCE
+              </p>
+            </footer>
+
+          </main>
         </div>
       </div>
-
-      {/* Loading Overlay */}
-      {isLoading && (
-        <div className="fixed inset-0 bg-black bg-opacity-30 z-50 flex items-center justify-center">
-          <div className="bg-white rounded-2xl p-8 shadow-2xl">
-            <div className="flex flex-col items-center space-y-4">
-              <div className="animate-spin rounded-full h-12 w-12 border-4 border-blue-600 border-t-transparent"></div>
-              <div>
-                <div className="text-gray-800 font-semibold text-center">Saving Product</div>
-                <div className="text-sm text-gray-500 mt-1">Please wait a moment...</div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
-
-// MenuItem Component
-const MenuItem = ({ icon, text, active, onClick, isLogout }) => (
-  <button
-    onClick={onClick}
-    className={`
-      flex items-center w-full gap-3 p-3 rounded-lg transition-all
-      ${active 
-        ? 'bg-blue-700 text-white shadow-md' 
-        : 'hover:bg-blue-700 hover:bg-opacity-50 text-blue-100 hover:text-white'
-      }
-      ${isLogout ? 'mt-8 border-t border-blue-700 pt-8' : ''}
-      focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-opacity-50
-    `}
-  >
-    <span className="text-lg flex-shrink-0">{icon}</span>
-    <span className="font-medium text-left flex-1">{text}</span>
-    {active && (
-      <div className="ml-auto w-2 h-2 bg-white rounded-full"></div>
-    )}
-  </button>
-);
 
 export default AddProductForm;

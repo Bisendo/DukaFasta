@@ -1,12 +1,17 @@
-import React, { useState, useEffect } from "react";
+
+import React, { useState, useEffect, useCallback, useMemo } from "react";
+import axios from "axios";
+import { useNavigate, useLocation } from "react-router-dom";
+import { useTranslation } from "react-i18next";
 import { API_BASE_URL } from "../config";
-import { 
-  FiHome, 
-  FiShoppingCart, 
-  FiBox, 
-  FiUsers, 
-  FiHelpCircle, 
-  FiLogOut, 
+
+import {
+  FiHome,
+  FiShoppingCart,
+  FiBox,
+  FiUsers,
+  FiHelpCircle,
+  FiLogOut,
   FiMenu,
   FiX,
   FiDollarSign,
@@ -18,238 +23,379 @@ import {
   FiPackage,
   FiTrendingUp,
   FiActivity,
-  FiCreditCard,
   FiHash,
-  FiShoppingBag
+  FiShoppingBag,
+  FiEye,
+  FiAlertCircle
 } from "react-icons/fi";
-import { useNavigate, useLocation } from "react-router-dom";
-import axios from "axios";
+
+const EMPTY_STATS = {
+  today: { amount: 0, transactions: 0 },
+  yesterday: { amount: 0, transactions: 0 },
+  week: { amount: 0, transactions: 0 },
+  total: { amount: 0, transactions: 0 }
+};
+
+const EMPTY_SALES_STATS = {
+  totalSales: 0,
+  totalItemsSold: 0,
+  totalTransactions: 0
+};
 
 const Sales = () => {
   const navigate = useNavigate();
   const location = useLocation();
-  const { t } = useTranslation ? useTranslation() : { t: (key) => key };
+  const { t } = useTranslation();
+
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [userDropdownOpen, setUserDropdownOpen] = useState(false);
   const [userData, setUserData] = useState(null);
-  const [isLoading, setIsLoading] = useState(false);
-  const [currentDate, setCurrentDate] = useState("");
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState("");
+
   const [salesData, setSalesData] = useState([]);
-  const [salesStats, setSalesStats] = useState({
-    totalSales: 0,
-    totalItemsSold: 0,
-    totalTransactions: 0
-  });
-  const [statsSummary, setStatsSummary] = useState({
-    today: { amount: 0, transactions: 0 },
-    yesterday: { amount: 0, transactions: 0 },
-    week: { amount: 0, transactions: 0 },
-    total: { amount: 0, transactions: 0 }
-  });
+  const [salesStats, setSalesStats] = useState(EMPTY_SALES_STATS);
+  const [statsSummary, setStatsSummary] = useState(EMPTY_STATS);
 
+  const [currentDate] = useState(
+    new Date().toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "long",
+      day: "numeric"
+    })
+  );
 
+  // Translation helper with English fallback.
+  const translate = (key, fallback) => {
+    const result = t(key);
+    return result === key ? fallback : result;
+  };
 
-  // Get user data from localStorage and set current date
+  // Authentication and user information.
   useEffect(() => {
-    // Set current date
-    const date = new Date();
-    const options = { year: 'numeric', month: 'long', day: 'numeric' };
-    setCurrentDate(date.toLocaleDateString('en-US', options));
+    const token = localStorage.getItem("accessToken");
 
-    // Get user data from localStorage
-    const firstName = localStorage.getItem("firstName");
-    const lastName = localStorage.getItem("lastName");
-    const email = localStorage.getItem("email");
-    const role = localStorage.getItem("role"); // Changed from userType to role
-    const userId = localStorage.getItem("userId");
-
-    const userObj = {
-      firstName: firstName,
-      lastName: lastName,
-      email: email,
-      role: role, // Changed from userType to role
-      id: userId
-    };
-
-    console.log("User data from localStorage:", userObj);
-
-    // Check if user is authenticated
-    const accessToken = localStorage.getItem("accessToken");
-    if (!accessToken) {
-      navigate("/login");
+    if (!token) {
+      navigate("/login", { replace: true });
       return;
     }
 
-    // Only set if we have at least some user data
-    if (firstName || lastName || email || role) {
-      setUserData(userObj);
-    }
-
-    // Fetch sales data based on user role
-    fetchSalesData();
-    fetchSalesStats();
+    setUserData({
+      firstName: localStorage.getItem("firstName") || "",
+      lastName: localStorage.getItem("lastName") || "",
+      email: localStorage.getItem("email") || "",
+      role: (localStorage.getItem("role") || "").toLowerCase(),
+      id: localStorage.getItem("userId") || ""
+    });
   }, [navigate]);
 
-  // Menu Items
-  const menuItems = [
-    { 
-      icon: <FiHome />, 
-      text: t('dashboard') || 'Dashboard', 
-      path: '/owner-dashboard', 
-      active: location.pathname === '/owner-dashboard' 
-    },
-    { 
-      icon: <FiShoppingCart />, 
-      text: t('sales') || 'Sales', 
-      path: '/sales', 
-      active: location.pathname === '/sales' 
-    },
-    { 
-      icon: <FiBox />, 
-      text: t('products') || 'Products', 
-      path: '/products',
-      active: location.pathname === '/products'
-    },
-    { 
-      icon: <FiUsers />, 
-      text: t('users') || 'Users', 
-      path: '/users',
-      active: location.pathname === '/users'
-    },
-    { 
-      icon: <FiHelpCircle />, 
-      text: t('help') || 'Help & Support', 
-      path: '/help',
-      active: location.pathname === '/help'
-    },
-    { 
-      icon: <FiLogOut />, 
-      text: t('logout') || 'Logout', 
-      path: '/login',
-      active: false,
-      isLogout: true
-    },
-  ];
+  const getAuthConfig = useCallback(() => {
+    const token = localStorage.getItem("accessToken");
 
-  // Fetch sales data from API
-  const fetchSalesData = async () => {
+    return {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json"
+      }
+    };
+  }, []);
+
+  // Normalize statistics to avoid undefined values.
+  const normalizeStats = (stats = {}) => ({
+    today: {
+      amount: Number(stats.today?.amount || 0),
+      transactions: Number(stats.today?.transactions || 0)
+    },
+    yesterday: {
+      amount: Number(stats.yesterday?.amount || 0),
+      transactions: Number(stats.yesterday?.transactions || 0)
+    },
+    week: {
+      amount: Number(stats.week?.amount || 0),
+      transactions: Number(stats.week?.transactions || 0)
+    },
+    total: {
+      amount: Number(stats.total?.amount || 0),
+      transactions: Number(stats.total?.transactions || 0)
+    }
+  });
+
+  // Fetch sales according to logged-in user role.
+  const fetchSalesData = useCallback(async () => {
+    const role = (
+      localStorage.getItem("role") || ""
+    ).toLowerCase();
+
+    let endpoint;
+
+    if (role === "owner" || role === "admin") {
+      endpoint = "/sales/business-owner";
+    } else if (role === "shopkeeper") {
+      endpoint = "/sales/shopkeeper";
+    } else {
+      setSalesData([]);
+      setErrorMessage("You do not have permission to view sales.");
+      return;
+    }
+
     try {
-      setIsLoading(true);
-      const accessToken = localStorage.getItem("accessToken");
-      const role = localStorage.getItem("role");
+      const response = await axios.get(
+        `${API_BASE_URL}${endpoint}`,
+        getAuthConfig()
+      );
 
-      console.log("User role from localStorage:", role);
+      const data = response.data;
 
-      let endpoint = '';
-      if (role === 'owner' || role === 'admin') {
-        endpoint = '/sales/business-owner';
-        console.log("Fetching business owner sales");
-      } else if (role === 'shopkeeper') {
-        endpoint = '/sales/shopkeeper';
-        console.log("Fetching shopkeeper sales");
+      // Support both { success, sales } and direct array responses.
+      const sales = Array.isArray(data)
+        ? data
+        : Array.isArray(data?.sales)
+          ? data.sales
+          : Array.isArray(data?.data)
+            ? data.data
+            : [];
+
+      setSalesData(sales);
+
+      if (data?.stats) {
+        setSalesStats({
+          totalSales: Number(data.stats.totalSales || 0),
+          totalItemsSold: Number(data.stats.totalItemsSold || 0),
+          totalTransactions: Number(
+            data.stats.totalTransactions || sales.length
+          )
+        });
       } else {
-        console.log('User role not authorized to view sales:', role);
-        // Show empty state for unauthorized users
-        setSalesData([]);
-        setIsLoading(false);
+        setSalesStats(previous => ({
+          ...previous,
+          totalTransactions: sales.length
+        }));
+      }
+
+      setErrorMessage("");
+    } catch (error) {
+      console.error(
+        "Error fetching sales:",
+        error.response?.data || error.message
+      );
+
+      if (error.response?.status === 401) {
+        localStorage.clear();
+        navigate("/login", { replace: true });
         return;
       }
 
-      console.log("Fetching from endpoint:", `${API_BASE_URL}${endpoint}`);
+      setSalesData([]);
+      setErrorMessage(
+        error.response?.data?.message ||
+        "Unable to load sales. Please try again."
+      );
+    }
+  }, [getAuthConfig, navigate]);
 
-      const response = await axios.get(`${API_BASE_URL}${endpoint}`, {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        }
-      });
+  // Fetch sales summary.
+  const fetchSalesStats = useCallback(async () => {
+    try {
+      const response = await axios.get(
+        `${API_BASE_URL}/sales/stats`,
+        getAuthConfig()
+      );
 
-      console.log("Sales API response:", response.data);
+      const data = response.data;
 
-      if (response.data.success) {
-        const sales = response.data.sales || [];
-        console.log("Fetched sales:", sales);
-        setSalesData(sales);
-        if (response.data.stats) {
-          setSalesStats(response.data.stats);
-        }
+      if (data?.stats) {
+        setStatsSummary(normalizeStats(data.stats));
+      } else if (data?.success && data?.data) {
+        setStatsSummary(normalizeStats(data.data));
       }
     } catch (error) {
-      console.error('Error fetching sales data:', error);
-      if (error.response?.status === 401) {
-        localStorage.clear();
-        navigate('/login');
-      } else if (error.response?.status === 403) {
-        console.log("User not authorized to access sales data");
-      }
-      // Even on error, set empty array to prevent undefined errors
-      setSalesData([]);
+      console.error(
+        "Error fetching sales statistics:",
+        error.response?.data || error.message
+      );
+    }
+  }, [getAuthConfig]);
+
+  // Refresh both sales and statistics.
+  const handleRefresh = useCallback(async () => {
+    setIsLoading(true);
+
+    try {
+      await Promise.all([
+        fetchSalesData(),
+        fetchSalesStats()
+      ]);
     } finally {
       setIsLoading(false);
     }
+  }, [fetchSalesData, fetchSalesStats]);
+
+  useEffect(() => {
+    if (!userData) return;
+
+    let active = true;
+
+    const loadData = async () => {
+      setIsLoading(true);
+
+      await Promise.all([
+        fetchSalesData(),
+        fetchSalesStats()
+      ]);
+
+      if (active) {
+        setIsLoading(false);
+      }
+    };
+
+    loadData();
+
+    return () => {
+      active = false;
+    };
+  }, [userData, fetchSalesData, fetchSalesStats]);
+
+  // User information.
+  const getUserFullName = () => {
+    if (!userData) return "";
+
+    return `${userData.firstName} ${userData.lastName}`.trim();
   };
 
-  // Fetch sales statistics
-  const fetchSalesStats = async () => {
-    try {
-      const accessToken = localStorage.getItem("accessToken");
-      
-      const response = await axios.get(`${API_BASE_URL}/sales/stats`, {
-        headers: {
-          'Authorization': `Bearer ${accessToken}`,
-          'Content-Type': 'application/json'
-        }
-      });
+  const getUserDisplayName = () => {
+    return (
+      getUserFullName() ||
+      userData?.email?.split("@")[0] ||
+      "User"
+    );
+  };
 
-      if (response.data.success) {
-        setStatsSummary(response.data.stats);
-      }
-    } catch (error) {
-      console.error('Error fetching sales stats:', error);
+  const getUserInitials = () => {
+    if (!userData) return "U";
+
+    const first = userData.firstName?.charAt(0) || "";
+    const last = userData.lastName?.charAt(0) || "";
+
+    return (first + last).toUpperCase() ||
+      userData.email?.charAt(0).toUpperCase() ||
+      "U";
+  };
+
+  const getUserRole = () => {
+    switch (userData?.role) {
+      case "owner":
+        return "Business Owner";
+      case "shopkeeper":
+        return "Shopkeeper";
+      case "admin":
+        return "Administrator";
+      default:
+        return "User";
     }
   };
 
-  // Group sales by date for business owners/admins
-  const groupSalesByDate = (sales) => {
-    const grouped = {};
-    
-    sales.forEach(sale => {
-      const saleDate = new Date(sale.saleDate);
-      const dateKey = saleDate.toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric'
-      });
-      
-      if (!grouped[dateKey]) {
-        grouped[dateKey] = {
+  const isBusinessOwnerOrAdmin = () => {
+    return ["owner", "admin"].includes(userData?.role);
+  };
+
+  const isShopkeeper = () => {
+    return userData?.role === "shopkeeper";
+  };
+
+  // Currency formatting.
+  const formatCurrency = (amount) => {
+    const value = Number(amount || 0);
+
+    return `${value.toLocaleString("en-US")} Tsh`;
+  };
+
+  const formatDateTime = (dateString) => {
+    if (!dateString) return "No date";
+
+    const date = new Date(dateString);
+
+    if (Number.isNaN(date.getTime())) return "Invalid date";
+
+    return date.toLocaleString("en-US", {
+      year: "numeric",
+      month: "long",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  };
+
+  const formatDateOnly = (dateString) => {
+    if (!dateString) return "No date";
+
+    const date = new Date(dateString);
+
+    if (Number.isNaN(date.getTime())) return "Invalid date";
+
+    return date.toLocaleDateString("en-US", {
+      year: "numeric",
+      month: "long",
+      day: "numeric"
+    });
+  };
+
+  // Group transactions by date.
+  const groupedSales = useMemo(() => {
+    const groups = {};
+
+    salesData.forEach(sale => {
+      const dateValue =
+        sale.saleDate ||
+        sale.createdAt ||
+        sale.date;
+
+      const date = dateValue
+        ? new Date(dateValue)
+        : null;
+
+      const dateKey =
+        date && !Number.isNaN(date.getTime())
+          ? date.toLocaleDateString("en-US", {
+              year: "numeric",
+              month: "long",
+              day: "numeric"
+            })
+          : "Unknown date";
+
+      if (!groups[dateKey]) {
+        groups[dateKey] = {
           date: dateKey,
           totalSales: 0,
           sales: []
         };
       }
-      
-      grouped[dateKey].totalSales += sale.totalAmount;
-      grouped[dateKey].sales.push(sale);
-    });
-    
-    return Object.values(grouped).sort((a, b) => new Date(b.date) - new Date(a.date));
-  };
 
+      groups[dateKey].totalSales += Number(
+        sale.totalAmount || 0
+      );
+
+      groups[dateKey].sales.push(sale);
+    });
+
+    return Object.values(groups);
+  }, [salesData]);
+
+  // Navigation.
   const handleNavigation = (path) => {
-    if (path === '/login') {
-      // Handle logout - clear all user data
+    if (path === "/login") {
       localStorage.removeItem("accessToken");
       localStorage.removeItem("userId");
       localStorage.removeItem("firstName");
       localStorage.removeItem("lastName");
       localStorage.removeItem("email");
       localStorage.removeItem("role");
-      setUserData(null);
-      navigate('/login');
-    } else {
-      navigate(path);
+
+      navigate("/login", { replace: true });
+      return;
     }
+
+    navigate(path);
     setSidebarOpen(false);
   };
 
@@ -257,192 +403,215 @@ const Sales = () => {
     navigate("/add-order");
   };
 
-  const formatCurrency = (amount) => {
-    if (!amount) return "0 Tsh";
-    return amount.toLocaleString("en-US") + " Tsh";
-  };
-
-  const formatDateTime = (dateString) => {
-    if (!dateString) return "No date";
-    try {
-      const date = new Date(dateString);
-      return date.toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit'
-      });
-    } catch (error) {
-      return "Invalid date";
+  const menuItems = [
+    {
+      icon: <FiHome />,
+      text: translate("dashboard", "Dashboard"),
+      path: "/owner-dashboard"
+    },
+    {
+      icon: <FiShoppingCart />,
+      text: translate("sales", "Sales"),
+      path: "/sales"
+    },
+    {
+      icon: <FiBox />,
+      text: translate("products", "Products"),
+      path: "/products"
+    },
+    {
+      icon: <FiUsers />,
+      text: translate("users", "Users"),
+      path: "/users"
+    },
+    {
+      icon: <FiHelpCircle />,
+      text: translate("help", "Help & Support"),
+      path: "/help"
+    },
+    {
+      icon: <FiLogOut />,
+      text: translate("logout", "Logout"),
+      path: "/login",
+      isLogout: true
     }
-  };
+  ];
 
-  const formatDateOnly = (dateString) => {
-    if (!dateString) return "";
-    try {
-      const date = new Date(dateString);
-      return date.toLocaleDateString('en-US', {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric'
-      });
-    } catch (error) {
-      return "Invalid date";
-    }
-  };
+  // Individual transaction card.
+  const renderSale = (sale, index) => {
+    const shopkeeper = sale.Shopkeeper;
 
-  const handleRefresh = () => {
-    setIsLoading(true);
-    fetchSalesData();
-    fetchSalesStats();
-  };
+    const shopkeeperName = shopkeeper
+      ? `${shopkeeper.firstName || ""} ${
+          shopkeeper.lastName || ""
+        }`.trim()
+      : "Unknown Shopkeeper";
 
-  // Get user's full name (firstName + lastName)
-  const getUserFullName = () => {
-    if (!userData) return "";
-    
-    const firstName = userData.firstName || '';
-    const lastName = userData.lastName || '';
-    
-    if (firstName && lastName) {
-      return `${firstName} ${lastName}`.trim();
-    }
-    
-    return firstName || lastName || "";
-  };
+    return (
+      <div
+        key={sale.id || index}
+        className="bg-white rounded-xl border border-gray-200 shadow-sm p-5 sm:p-6"
+      >
+        <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-5">
 
-  // Get user display name for greetings
-  const getUserDisplayName = () => {
-    const fullName = getUserFullName();
-    
-    if (fullName) {
-      return fullName;
-    }
-    
-    if (userData?.email) {
-      return userData.email.split('@')[0];
-    }
-    
-    return "User";
-  };
+          <div className="flex-1 min-w-0">
 
-  // Get user role/type - Normalized for display
-  const getUserRole = () => {
-    if (!userData) return "User";
-    
-    const role = userData.role?.toLowerCase();
-    
-    switch(role) {
-      case 'owner':
-        return "Business Owner";
-      case 'shopkeeper':
-        return "Shopkeeper";
-      case 'admin':
-        return "Administrator";
-      case 'user':
-        return "User";
-      default:
-        return role || "User";
-    }
-  };
+            <div className="flex flex-wrap items-center gap-3 mb-4">
+              <span className="bg-blue-100 text-blue-700 px-3 py-1 rounded-lg text-sm font-semibold">
+                Sale #{sale.id || "N/A"}
+              </span>
 
-  // Get user role for backend - Normalized
-  const getUserRoleForBackend = () => {
-    if (!userData) return null;
-    
-    const role = userData.role?.toLowerCase();
-    return role;
-  };
+              <span className="text-sm text-gray-500">
+                <FiCalendar className="inline mr-1" />
+                {formatDateTime(
+                  sale.saleDate || sale.createdAt
+                )}
+              </span>
+            </div>
 
-  // Get user initials for avatar
-  const getUserInitials = () => {
-    if (!userData) return "U";
-    
-    const firstName = userData.firstName || '';
-    const lastName = userData.lastName || '';
-    
-    if (firstName && lastName) {
-      return `${firstName.charAt(0)}${lastName.charAt(0)}`.toUpperCase();
-    } else if (firstName) {
-      return firstName.charAt(0).toUpperCase();
-    } else if (lastName) {
-      return lastName.charAt(0).toUpperCase();
-    } else if (userData.email) {
-      return userData.email.charAt(0).toUpperCase();
-    }
-    
-    return "U";
-  };
+            <h3 className="text-lg font-bold text-gray-900 mb-4">
+              {sale.productName ||
+                sale.Product?.description ||
+                sale.Product?.name ||
+                "Product"}
+            </h3>
 
-  // Check if user has a name
-  const hasUserName = () => {
-    return userData && (userData.firstName || userData.lastName);
-  };
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
 
-  // Check if user is business owner or admin
-  const isBusinessOwnerOrAdmin = () => {
-    const role = getUserRoleForBackend();
-    return role === 'owner' || role === 'admin';
-  };
+              <div className="bg-gray-50 rounded-lg p-4">
+                <p className="text-xs text-gray-500 mb-1">
+                  Quantity
+                </p>
+                <p className="font-bold text-lg text-gray-800">
+                  {sale.quantity ?? 0}
+                </p>
+              </div>
 
-  // Check if user is shopkeeper
-  const isShopkeeper = () => {
-    const role = getUserRoleForBackend();
-    return role === 'shopkeeper';
-  };
+              <div className="bg-gray-50 rounded-lg p-4">
+                <p className="text-xs text-gray-500 mb-1">
+                  Unit Price
+                </p>
+                <p className="font-bold text-lg text-gray-800">
+                  {formatCurrency(sale.unitPrice)}
+                </p>
+              </div>
 
-  // Get shopkeeper name from sale data
-  const getShopkeeperName = (sale) => {
-    if (sale.Shopkeeper) {
-      return `${sale.Shopkeeper.firstName || ''} ${sale.Shopkeeper.lastName || ''}`.trim();
-    }
-    return "Unknown Shopkeeper";
-  };
+              <div className="bg-gray-50 rounded-lg p-4">
+                <p className="text-xs text-gray-500 mb-1">
+                  Category
+                </p>
+                <p className="font-bold text-lg text-gray-800">
+                  {sale.productCategory ||
+                    sale.Product?.category ||
+                    "N/A"}
+                </p>
+              </div>
 
-  // Get shopkeeper details
-  const getShopkeeperDetails = (sale) => {
-    if (sale.Shopkeeper) {
-      return {
-        name: `${sale.Shopkeeper.firstName || ''} ${sale.Shopkeeper.lastName || ''}`.trim(),
-        id: sale.Shopkeeper.id,
-        email: sale.Shopkeeper.email,
-        role: sale.Shopkeeper.role
-      };
-    }
-    return null;
-  };
+            </div>
 
-  const groupedSales = isBusinessOwnerOrAdmin() ? groupSalesByDate(salesData) : [];
+            {isBusinessOwnerOrAdmin() && (
+              <div className="mt-4 bg-blue-50 rounded-lg p-4">
+                <p className="font-semibold text-blue-800 mb-2">
+                  Shopkeeper Details
+                </p>
+
+                <p className="text-sm text-gray-700">
+                  <FiUser className="inline mr-2" />
+                  {shopkeeperName}
+                </p>
+
+                {shopkeeper?.email && (
+                  <p className="text-sm text-gray-600 mt-1">
+                    {shopkeeper.email}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {isShopkeeper() && (
+              <div className="mt-4 text-sm text-gray-500 space-y-1">
+                <p>
+                  Product ID: {sale.productId || "N/A"}
+                </p>
+                <p>
+                  Business Owner ID: {
+                    sale.businessOwnerId || "N/A"
+                  }
+                </p>
+              </div>
+            )}
+
+          </div>
+
+          <div className="lg:text-right lg:min-w-[190px]">
+            <p className="text-sm text-gray-500 mb-1">
+              Total Amount
+            </p>
+
+            <p className="text-2xl font-bold text-green-600 mb-3">
+              {formatCurrency(sale.totalAmount)}
+            </p>
+
+            {sale.productId && (
+              <button
+                onClick={() =>
+                  navigate(`/products/${sale.productId}`)
+                }
+                className="inline-flex items-center gap-2 text-sm font-medium text-blue-600 hover:text-blue-800"
+              >
+                <FiEye />
+                View Product
+              </button>
+            )}
+          </div>
+
+        </div>
+      </div>
+    );
+  };
 
   return (
     <div className="min-h-screen bg-gray-50">
-      {/* Mobile Menu Button */}
+
+      {/* Mobile menu button */}
       <button
         onClick={() => setSidebarOpen(!sidebarOpen)}
-        className="lg:hidden fixed top-4 left-4 z-50 p-2 bg-blue-700 text-white rounded-lg shadow-lg"
+        className="lg:hidden fixed top-4 left-4 z-50 p-2 bg-blue-800 text-white rounded-lg shadow-lg"
+        aria-label="Toggle navigation"
       >
         {sidebarOpen ? <FiX size={24} /> : <FiMenu size={24} />}
       </button>
 
-      {/* Overlay for mobile */}
+      {/* Mobile overlay */}
       {sidebarOpen && (
         <div
-          className="fixed inset-0 bg-black bg-opacity-50 z-40 lg:hidden"
           onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 bg-black/50 z-40 lg:hidden"
         />
       )}
 
-      <div className="flex">
+      <div className="flex min-h-screen">
+
         {/* Sidebar */}
-        <aside className={`
-          fixed lg:static inset-y-0 left-0 z-40 w-64 bg-gradient-to-b from-blue-900 to-blue-800 text-white p-6
-          transform transition-transform duration-300 ease-in-out
-          ${sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}
-          lg:translate-x-0
-        `}>
+        <aside
+          className={`
+            fixed lg:sticky top-0 left-0 z-40
+            h-screen w-64 shrink-0
+            bg-gradient-to-b from-blue-950 to-blue-800
+            text-white p-6
+            transition-transform duration-300
+            ${sidebarOpen
+              ? "translate-x-0"
+              : "-translate-x-full lg:translate-x-0"
+            }
+          `}
+        >
+
           <div className="flex items-center justify-between mb-8">
-            <h2 className="text-2xl font-bold">{t('sales') || 'Sales Management'}</h2>
+            <h2 className="text-2xl font-bold">
+              BIE STORE
+            </h2>
+
             <button
               onClick={() => setSidebarOpen(false)}
               className="lg:hidden p-2 hover:bg-blue-700 rounded-lg"
@@ -451,479 +620,507 @@ const Sales = () => {
             </button>
           </div>
 
-          {/* User Profile in Sidebar */}
+          {/* User profile */}
           {userData && (
-            <div className="flex items-center gap-3 mb-6 p-3 bg-blue-800 rounded-lg">
-              <div className="w-12 h-12 rounded-full bg-blue-600 flex items-center justify-center font-semibold text-lg">
+            <div className="flex items-center gap-3 mb-7 p-3 bg-blue-800 rounded-xl">
+
+              <div className="w-12 h-12 shrink-0 rounded-full bg-blue-600 flex items-center justify-center text-lg font-bold">
                 {getUserInitials()}
               </div>
-              <div className="flex-1 min-w-0">
-                <p className="font-semibold truncate text-lg">{getUserDisplayName()}</p>
-                <p className="text-xs text-blue-300 mt-1">{getUserRole()}</p>
+
+              <div className="min-w-0">
+                <p className="font-semibold truncate">
+                  {getUserDisplayName()}
+                </p>
+                <p className="text-xs text-blue-200">
+                  {getUserRole()}
+                </p>
               </div>
+
             </div>
           )}
-          
+
+          {/* Navigation */}
           <nav className="space-y-2">
-            {menuItems.map((item, index) => (
-              <div
-                key={index}
-                onClick={() => handleNavigation(item.path)}
-                className={`
-                  flex items-center gap-3 p-3 rounded-lg cursor-pointer transition-colors duration-200
-                  ${item.active 
-                    ? 'bg-blue-700 text-white' 
-                    : 'hover:bg-blue-700 hover:bg-opacity-50 text-blue-100'
-                  }
-                  ${item.isLogout ? 'mt-8 border-t border-blue-700 pt-8' : ''}
-                `}
-              >
-                <span className="text-lg">{item.icon}</span>
-                <span className="font-medium">{item.text}</span>
-                {item.active && (
-                  <div className="ml-auto w-2 h-2 bg-white rounded-full"></div>
-                )}
-              </div>
-            ))}
+
+            {menuItems.map(item => {
+              const active = location.pathname === item.path;
+
+              return (
+                <button
+                  key={item.path}
+                  onClick={() => handleNavigation(item.path)}
+                  className={`
+                    w-full flex items-center gap-3
+                    p-3 rounded-lg text-left
+                    transition-colors
+                    ${active
+                      ? "bg-blue-600 text-white"
+                      : "text-blue-100 hover:bg-blue-700"
+                    }
+                    ${item.isLogout
+                      ? "mt-8 border-t border-blue-700 pt-6"
+                      : ""
+                    }
+                  `}
+                >
+                  <span className="text-lg">
+                    {item.icon}
+                  </span>
+
+                  <span className="font-medium">
+                    {item.text}
+                  </span>
+
+                  {active && (
+                    <span className="ml-auto w-2 h-2 bg-white rounded-full" />
+                  )}
+                </button>
+              );
+            })}
+
           </nav>
 
-          {/* Sidebar Footer */}
-          <div className="absolute bottom-6 left-6 right-6">
-            <div className="text-center text-blue-200 text-sm">
-              <div className={`w-2 h-2 ${isLoading ? 'bg-yellow-400' : 'bg-green-400'} rounded-full mx-auto mb-2`}></div>
-              <p>{isLoading ? 'Loading...' : 'System Online'}</p>
-              <p className="text-xs mt-1">IMS v2.0</p>
-            </div>
+          <div className="absolute bottom-6 left-6 right-6 text-center text-blue-200 text-sm">
+            <div
+              className={`w-2 h-2 rounded-full mx-auto mb-2 ${
+                isLoading ? "bg-yellow-400" : "bg-green-400"
+              }`}
+            />
+            {isLoading ? "Loading..." : "System Online"}
+            <p className="text-xs mt-1">BIE STORE v2.0</p>
           </div>
+
         </aside>
 
-        {/* Main Content */}
-        <div className="flex-1 min-h-screen overflow-x-hidden">
-          {/* Top Bar with User Profile */}
-          <header className="bg-white shadow px-4 sm:px-6 py-4">
+        {/* Main content */}
+        <div className="flex-1 min-w-0 min-h-screen">
+
+          {/* Header */}
+          <header className="bg-white shadow-sm px-4 sm:px-6 py-5">
+
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-              <div className="flex-1">
-                <h1 className="text-xl font-semibold text-gray-800">{t('sales') || 'Sales'}</h1>
-                <div className="flex items-center mt-1 text-gray-600 text-sm">
-                  <FiCalendar className="mr-2" />
-                  <span>{currentDate}</span>
-                  <span className="mx-2 hidden sm:inline">•</span>
-                  <span className="hidden sm:inline">Total Transactions: {salesData.length}</span>
-                  <span className="mx-2 hidden sm:inline">•</span>
-                  <FiDollarSign className="mr-1 hidden sm:inline" />
-                  <span className="hidden sm:inline">Revenue: {formatCurrency(salesStats.totalSales)}</span>
+
+              <div className="pl-12 lg:pl-0">
+                <h1 className="text-2xl font-bold text-gray-900">
+                  {translate("sales", "Sales Management")}
+                </h1>
+
+                <div className="flex flex-wrap items-center gap-2 mt-2 text-sm text-gray-500">
+                  <FiCalendar />
+                  {currentDate}
+
+                  <span className="hidden sm:inline">•</span>
+
+                  <span>
+                    {salesData.length} Transactions
+                  </span>
                 </div>
               </div>
-              
-              <div className="flex items-center space-x-4">
+
+              <div className="flex items-center gap-3">
+
                 <button
                   onClick={handleRefresh}
                   disabled={isLoading}
-                  className="flex items-center space-x-2 px-3 sm:px-4 py-2 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 transition-colors duration-200 disabled:opacity-50"
+                  className="flex items-center gap-2 px-4 py-2 bg-blue-50 text-blue-700 rounded-lg hover:bg-blue-100 disabled:opacity-50"
                 >
-                  <FiRefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
-                  <span className="text-sm font-medium hidden sm:inline">{t('refresh') || 'Refresh'}</span>
+                  <FiRefreshCw
+                    className={isLoading ? "animate-spin" : ""}
+                  />
+                  Refresh
                 </button>
-                
-                {/* User Info Display */}
-                <div className="relative">
+
+                {isShopkeeper() && (
                   <button
-                    onClick={() => setUserDropdownOpen(!userDropdownOpen)}
-                    className="flex items-center space-x-3 px-3 py-2 bg-gray-50 hover:bg-gray-100 rounded-lg border border-gray-200 transition-colors duration-200"
+                    onClick={handleAddOrder}
+                    className="flex items-center gap-2 px-4 py-2 bg-blue-700 text-white rounded-lg hover:bg-blue-800"
                   >
-                    <div className="hidden sm:block text-right">
-                      <p className="font-semibold text-gray-800 text-sm">{getUserDisplayName()}</p>
-                      <p className="text-xs text-gray-500">{getUserRole()}</p>
-                    </div>
-                    <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-white font-semibold">
+                    <FiPlus />
+                    <span className="hidden sm:inline">
+                      New Sale
+                    </span>
+                  </button>
+                )}
+
+                {/* User dropdown */}
+                <div className="relative">
+
+                  <button
+                    onClick={() =>
+                      setUserDropdownOpen(!userDropdownOpen)
+                    }
+                    className="flex items-center gap-2 p-2 rounded-lg border border-gray-200 hover:bg-gray-50"
+                  >
+                    <div className="w-9 h-9 rounded-full bg-blue-700 text-white flex items-center justify-center font-bold">
                       {getUserInitials()}
                     </div>
-                    <FiChevronDown className={`transition-transform duration-200 ${userDropdownOpen ? 'rotate-180' : ''}`} />
+
+                    <span className="hidden md:block text-sm font-semibold">
+                      {getUserDisplayName()}
+                    </span>
+
+                    <FiChevronDown />
                   </button>
-                  
+
                   {userDropdownOpen && (
                     <>
-                      <div 
-                        className="fixed inset-0 z-10" 
-                        onClick={() => setUserDropdownOpen(false)}
+                      <div
+                        className="fixed inset-0 z-10"
+                        onClick={() =>
+                          setUserDropdownOpen(false)
+                        }
                       />
-                      <div className="absolute right-0 mt-2 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-20">
-                        <div className="p-4 border-b border-gray-100">
+
+                      <div className="absolute right-0 top-full mt-2 w-52 bg-white rounded-xl shadow-xl border border-gray-200 z-20 overflow-hidden">
+
+                        <div className="p-4 border-b">
                           <p className="font-semibold text-gray-800">
                             {getUserDisplayName()}
                           </p>
-                          <p className="text-sm text-gray-500 truncate">{userData?.email}</p>
-                          <p className="text-xs text-gray-400 mt-1">{getUserRole()}</p>
+
+                          <p className="text-xs text-gray-500 truncate">
+                            {userData?.email}
+                          </p>
+
+                          <p className="text-xs text-blue-600 mt-1">
+                            {getUserRole()}
+                          </p>
                         </div>
+
                         <div className="p-2">
+
                           <button
                             onClick={() => navigate("/profile")}
-                            className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 rounded-md"
+                            className="w-full text-left p-2 text-sm hover:bg-gray-100 rounded-lg"
                           >
-                            {t('myProfile') || 'My Profile'}
+                            My Profile
                           </button>
+
                           <button
                             onClick={() => navigate("/settings")}
-                            className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 rounded-md"
+                            className="w-full text-left p-2 text-sm hover:bg-gray-100 rounded-lg"
                           >
-                            {t('settings') || 'Settings'}
+                            Settings
                           </button>
+
                           <button
-                            onClick={() => handleNavigation('/login')}
-                            className="w-full text-left px-3 py-2 text-sm text-red-600 hover:bg-red-50 rounded-md mt-1"
+                            onClick={() =>
+                              handleNavigation("/login")
+                            }
+                            className="w-full text-left p-2 text-sm text-red-600 hover:bg-red-50 rounded-lg"
                           >
-                            {t('logout') || 'Logout'}
+                            Logout
                           </button>
+
                         </div>
                       </div>
                     </>
                   )}
+
                 </div>
+
               </div>
-              
-              {(isShopkeeper() || isBusinessOwnerOrAdmin()) && (
-                <button
-                  onClick={handleAddOrder}
-                  className="flex items-center justify-center gap-2 px-4 sm:px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow-sm transition-colors duration-200 whitespace-nowrap"
-                >
-                  <FiPlus size={20} />
-                  <span>{t('addNewOrder') || 'Add new order'}</span>
-                </button>
-              )}
             </div>
+
           </header>
 
-          {/* Sales Content */}
+          {/* Content */}
           <main className="p-4 sm:p-6">
-            {/* Welcome Banner */}
-            <div className="mb-6">
-              <div className="bg-gradient-to-r from-blue-600 to-blue-800 rounded-xl p-4 sm:p-6 text-white">
-                <h2 className="text-xl sm:text-2xl font-bold mb-2">
-                  {t('welcomeToSales') || 'Welcome to Sales Management'}, {getUserDisplayName()}!
-                </h2>
-                {hasUserName() && (
-                  <p className="text-blue-100 mb-1">
-                    {getUserFullName()} • {getUserRole()}
+
+            {/* Welcome banner */}
+            <section className="mb-6 bg-gradient-to-r from-blue-700 to-blue-950 rounded-2xl p-6 sm:p-8 text-white">
+
+              <h2 className="text-2xl font-bold mb-2">
+                Welcome to BIE STORE Sales,
+                {" "}{getUserDisplayName()}!
+              </h2>
+
+              <p className="text-blue-100">
+                {isBusinessOwnerOrAdmin()
+                  ? "Monitor and manage all sales transactions across your business."
+                  : "Track and manage your sales transactions."
+                }
+              </p>
+
+            </section>
+
+            {/* Statistics */}
+            <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-7">
+
+              <div className="bg-white rounded-xl p-5 border shadow-sm">
+                <div className="flex items-center gap-3">
+
+                  <div className="p-3 bg-blue-50 text-blue-600 rounded-xl">
+                    <FiActivity size={23} />
+                  </div>
+
+                  <div>
+                    <p className="text-sm text-gray-500">
+                      Today Sales
+                    </p>
+
+                    <h3 className="text-xl font-bold text-gray-900">
+                      {formatCurrency(statsSummary.today.amount)}
+                    </h3>
+
+                    <p className="text-xs text-gray-400">
+                      {statsSummary.today.transactions} transactions
+                    </p>
+                  </div>
+
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl p-5 border shadow-sm">
+                <div className="flex items-center gap-3">
+
+                  <div className="p-3 bg-green-50 text-green-600 rounded-xl">
+                    <FiTrendingUp size={23} />
+                  </div>
+
+                  <div>
+                    <p className="text-sm text-gray-500">
+                      Weekly Sales
+                    </p>
+
+                    <h3 className="text-xl font-bold text-gray-900">
+                      {formatCurrency(statsSummary.week.amount)}
+                    </h3>
+
+                    <p className="text-xs text-gray-400">
+                      {statsSummary.week.transactions} transactions
+                    </p>
+                  </div>
+
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl p-5 border shadow-sm">
+                <div className="flex items-center gap-3">
+
+                  <div className="p-3 bg-orange-50 text-orange-600 rounded-xl">
+                    <FiPackage size={23} />
+                  </div>
+
+                  <div>
+                    <p className="text-sm text-gray-500">
+                      Products Sold
+                    </p>
+
+                    <h3 className="text-xl font-bold text-gray-900">
+                      {salesStats.totalItemsSold}
+                    </h3>
+
+                    <p className="text-xs text-gray-400">
+                      {salesData.length} transactions
+                    </p>
+                  </div>
+
+                </div>
+              </div>
+
+              <div className="bg-white rounded-xl p-5 border shadow-sm">
+                <div className="flex items-center gap-3">
+
+                  <div className="p-3 bg-purple-50 text-purple-600 rounded-xl">
+                    <FiDollarSign size={23} />
+                  </div>
+
+                  <div>
+                    <p className="text-sm text-gray-500">
+                      Total Revenue
+                    </p>
+
+                    <h3 className="text-xl font-bold text-green-600">
+                      {formatCurrency(salesStats.totalSales)}
+                    </h3>
+
+                    <p className="text-xs text-gray-400">
+                      All time
+                    </p>
+                  </div>
+
+                </div>
+              </div>
+
+            </section>
+
+            {/* Sales history */}
+            <section>
+
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+
+                <div>
+                  <h2 className="text-xl font-bold text-gray-900">
+                    Sales Transactions
+                  </h2>
+
+                  <p className="text-sm text-gray-500">
+                    View your recorded sales history.
                   </p>
-                )}
-                <p className="text-blue-100">
-                  {isBusinessOwnerOrAdmin() 
-                    ? 'View all sales transactions across your business' 
-                    : isShopkeeper()
-                    ? 'Track and manage your sales transactions'
-                    : 'Sales overview'}
-                </p>
-              </div>
-            </div>
-
-            {/* Stats Summary */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-              <div className="bg-white p-4 rounded-lg border border-gray-200 shadow-sm">
-                <div className="flex items-center">
-                  <div className="p-2 bg-blue-50 rounded-lg mr-3">
-                    <FiActivity className="h-5 w-5 text-blue-600" />
-                  </div>
-                  <div>
-                    <p className="text-gray-500 text-sm mb-1">{t('todaySales') || 'Today Sales'}</p>
-                    <p className="text-2xl font-bold text-gray-800">{formatCurrency(statsSummary.today.amount)}</p>
-                    <p className="text-xs text-gray-500">{statsSummary.today.transactions} transactions</p>
-                  </div>
                 </div>
+
+                <span className="text-sm bg-blue-50 text-blue-700 px-4 py-2 rounded-lg font-semibold">
+                  {salesData.length} Records
+                </span>
+
               </div>
-              
-              <div className="bg-white p-4 rounded-lg border border-gray-200 shadow-sm">
-                <div className="flex items-center">
-                  <div className="p-2 bg-green-50 rounded-lg mr-3">
-                    <FiTrendingUp className="h-5 w-5 text-green-600" />
-                  </div>
-                  <div>
-                    <p className="text-gray-500 text-sm mb-1">{t('weeklySales') || 'Weekly Sales'}</p>
-                    <p className="text-2xl font-bold text-gray-800">{formatCurrency(statsSummary.week.amount)}</p>
-                    <p className="text-xs text-gray-500">{statsSummary.week.transactions} transactions</p>
-                  </div>
+
+              {/* Loading */}
+              {isLoading ? (
+                <div className="bg-white rounded-xl border p-12 text-center">
+
+                  <div className="animate-spin rounded-full h-12 w-12 border-b-4 border-blue-700 mx-auto mb-4" />
+
+                  <p className="text-gray-600">
+                    Loading sales transactions...
+                  </p>
+
                 </div>
-              </div>
-              
-              <div className="bg-white p-4 rounded-lg border border-gray-200 shadow-sm">
-                <div className="flex items-center">
-                  <div className="p-2 bg-orange-50 rounded-lg mr-3">
-                    <FiPackage className="h-5 w-5 text-orange-600" />
-                  </div>
-                  <div>
-                    <p className="text-gray-500 text-sm mb-1">{t('totalProductsSold') || 'Total Products Sold'}</p>
-                    <p className="text-2xl font-bold text-gray-800">{salesStats.totalItemsSold || 0}</p>
-                    <p className="text-xs text-gray-500">{salesData.length} transactions</p>
-                  </div>
+              ) : errorMessage && salesData.length === 0 ? (
+
+                <div className="bg-white rounded-xl border p-8 text-center">
+
+                  <FiAlertCircle
+                    size={38}
+                    className="mx-auto text-red-500 mb-3"
+                  />
+
+                  <h3 className="font-bold text-gray-800 mb-2">
+                    Unable to load sales
+                  </h3>
+
+                  <p className="text-gray-500 mb-4">
+                    {errorMessage}
+                  </p>
+
+                  <button
+                    onClick={handleRefresh}
+                    className="px-5 py-2 bg-blue-700 text-white rounded-lg hover:bg-blue-800"
+                  >
+                    Try Again
+                  </button>
+
                 </div>
-              </div>
-              
-              <div className="bg-white p-4 rounded-lg border border-gray-200 shadow-sm">
-                <div className="flex items-center">
-                  <div className="p-2 bg-purple-50 rounded-lg mr-3">
-                    <FiDollarSign className="h-5 w-5 text-purple-600" />
-                  </div>
-                  <div>
-                    <p className="text-gray-500 text-sm mb-1">{t('totalRevenue') || 'Total Revenue'}</p>
-                    <p className="text-2xl font-bold text-green-600">{formatCurrency(salesStats.totalSales)}</p>
-                    <p className="text-xs text-gray-500">All time</p>
-                  </div>
-                </div>
-              </div>
-            </div>
 
-            {/* Sales List */}
-            {isLoading ? (
-              <div className="flex justify-center items-center py-12">
-                <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-                <span className="ml-3 text-gray-600">Loading sales data...</span>
-              </div>
-            ) : salesData.length > 0 ? (
-              <div className="space-y-6">
-                {/* For Business Owners/Admins: Group by date */}
-                {isBusinessOwnerOrAdmin() && groupedSales.length > 0 ? (
-                  groupedSales.map((dateGroup, index) => (
-                    <div key={index} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-                      {/* Date Group Header */}
-                      <div className="px-6 py-4 bg-gray-50 border-b border-gray-200">
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                          <div className="flex items-center">
-                            <div className="bg-blue-100 text-blue-700 px-3 py-1 rounded-md font-semibold mr-4">
-                              <FiCalendar className="inline mr-2" />
-                              {dateGroup.date}
-                            </div>
-                            <div className="text-gray-600 text-sm">
-                              {dateGroup.sales.length} {dateGroup.sales.length === 1 ? 'sale' : 'sales'}
-                            </div>
-                          </div>
-                          
-                          <div className="bg-green-50 px-4 py-2 rounded-lg">
-                            <div className="text-sm text-gray-600">{t('dailyTotal') || 'Daily total'}:</div>
-                            <div className="text-lg font-bold text-green-600">{formatCurrency(dateGroup.totalSales)}</div>
-                          </div>
-                        </div>
-                      </div>
+              ) : salesData.length > 0 ? (
 
-                      {/* Individual Sales for this date */}
-                      <div className="divide-y divide-gray-100">
-                        {dateGroup.sales.map((sale, saleIndex) => {
-                          const shopkeeperDetails = getShopkeeperDetails(sale);
-                          return (
-                            <div key={saleIndex} className="p-6">
-                              <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                                {/* Sale Info */}
-                                <div className="flex-1">
-                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
-                                    <div>
-                                      <h3 className="font-semibold text-gray-900 text-lg mb-2">
-                                        {sale.productName || sale.Product?.description || 'Product'}
-                                      </h3>
-                                      <div className="flex items-center text-gray-600 mb-1">
-                                        <FiHash className="h-4 w-4 mr-2" />
-                                        <span className="text-sm">Sale ID: {sale.id}</span>
-                                      </div>
-                                      <div className="flex items-center text-gray-600 mb-1">
-                                        <FiCalendar className="h-4 w-4 mr-2" />
-                                        <span className="text-sm">Time: {formatDateTime(sale.saleDate)}</span>
-                                      </div>
-                                      <div className="flex items-center text-gray-600">
-                                        <FiShoppingBag className="h-4 w-4 mr-2" />
-                                        <span className="text-sm">Product ID: {sale.productId}</span>
-                                      </div>
-                                    </div>
-                                    
-                                    <div>
-                                      {/* Shopkeeper Details - Only show for business owners */}
-                                      {shopkeeperDetails && (
-                                        <div className="bg-blue-50 p-3 rounded-lg mb-3">
-                                          <p className="font-medium text-blue-800 mb-1">Shopkeeper Details:</p>
-                                          <div className="flex items-center text-gray-700 mb-1">
-                                            <FiUser className="h-4 w-4 mr-2" />
-                                            <span className="text-sm">{shopkeeperDetails.name}</span>
-                                          </div>
-                                          <div className="flex items-center text-gray-700 mb-1">
-                                            <FiHash className="h-4 w-4 mr-2" />
-                                            <span className="text-sm">ID: {shopkeeperDetails.id}</span>
-                                          </div>
-                                          <div className="flex items-center text-gray-700">
-                                            <span className="text-sm">{shopkeeperDetails.email}</span>
-                                          </div>
-                                          <div className="text-xs text-gray-500 mt-1">
-                                            Role: {shopkeeperDetails.role}
-                                          </div>
-                                        </div>
-                                      )}
-                                    </div>
-                                  </div>
+                <div className="space-y-6">
 
-                                  {/* Product Details */}
-                                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-gray-50 p-4 rounded-lg">
-                                    <div className="text-gray-700">
-                                      <p className="font-medium text-gray-600 text-sm mb-1">Quantity</p>
-                                      <p className="font-semibold text-lg">{sale.quantity}</p>
-                                    </div>
-                                    <div className="text-gray-700">
-                                      <p className="font-medium text-gray-600 text-sm mb-1">Unit Price</p>
-                                      <p className="font-semibold text-lg">{formatCurrency(sale.unitPrice)}</p>
-                                    </div>
-                                    <div className="text-gray-700">
-                                      <p className="font-medium text-gray-600 text-sm mb-1">Product Category</p>
-                                      <p className="font-semibold text-lg">{sale.productCategory || sale.Product?.category || 'N/A'}</p>
-                                    </div>
-                                  </div>
-                                </div>
+                  {isBusinessOwnerOrAdmin() ? (
 
-                                {/* Total Amount */}
-                                <div className="lg:text-right lg:min-w-[200px]">
-                                  <div className="text-sm text-gray-500 mb-1">{t('totalAmount') || 'Total Amount'}</div>
-                                  <div className="text-2xl font-bold text-green-600 mb-2">
-                                    {formatCurrency(sale.totalAmount)}
-                                  </div>
-                                  <button
-                                    onClick={() => sale.productId && navigate(`/products/${sale.productId}`)}
-                                    className="text-sm text-blue-600 hover:text-blue-800"
-                                  >
-                                    View Product Details →
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  ))
-                ) : (
-                  // For Shopkeepers or when not grouped by date: List all sales
-                  salesData.map((sale, index) => (
-                    <div key={index} className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
-                      <div className="p-6">
-                        <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                          {/* Sale Info */}
-                          <div className="flex-1">
-                            <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-4">
-                              <div className="bg-blue-100 text-blue-700 px-3 py-1 rounded-md font-semibold">
-                                Sale #{sale.id}
-                              </div>
-                              <div className="text-gray-700">
-                                <FiCalendar className="inline mr-2" />
-                                {formatDateTime(sale.saleDate)}
-                              </div>
-                            </div>
+                    groupedSales.map((group, index) => (
+                      <div
+                        key={group.date + index}
+                        className="space-y-3"
+                      >
 
-                            <h3 className="font-semibold text-gray-900 text-lg mb-3">
-                              {sale.productName || sale.Product?.description || 'Product'}
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-gray-100 rounded-lg p-4">
+
+                          <div>
+                            <h3 className="font-bold text-gray-800">
+                              <FiCalendar className="inline mr-2 text-blue-600" />
+                              {group.date}
                             </h3>
 
-                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 bg-gray-50 p-4 rounded-lg mb-4">
-                              <div className="text-gray-700">
-                                <p className="font-medium text-gray-600 text-sm mb-1">Quantity</p>
-                                <p className="font-semibold text-lg">{sale.quantity}</p>
-                              </div>
-                              <div className="text-gray-700">
-                                <p className="font-medium text-gray-600 text-sm mb-1">Unit Price</p>
-                                <p className="font-semibold text-lg">{formatCurrency(sale.unitPrice)}</p>
-                              </div>
-                              <div className="text-gray-700">
-                                <p className="font-medium text-gray-600 text-sm mb-1">Category</p>
-                                <p className="font-semibold text-lg">{sale.productCategory || sale.Product?.category || 'N/A'}</p>
-                              </div>
-                            </div>
-
-                            {/* Show additional info for shopkeepers */}
-                            {isShopkeeper() && (
-                              <div className="text-sm text-gray-600 space-y-1">
-                                <div>
-                                  <span className="font-medium">Product ID:</span> {sale.productId}
-                                </div>
-                                <div>
-                                  <span className="font-medium">Business Owner ID:</span> {sale.businessOwnerId}
-                                </div>
-                              </div>
-                            )}
+                            <p className="text-xs text-gray-500 mt-1">
+                              {group.sales.length} transactions
+                            </p>
                           </div>
 
-                          {/* Total Amount */}
-                          <div className="lg:text-right lg:min-w-[200px]">
-                            <div className="text-sm text-gray-500 mb-1">{t('totalAmount') || 'Total Amount'}</div>
-                            <div className="text-2xl font-bold text-green-600 mb-2">
-                              {formatCurrency(sale.totalAmount)}
-                            </div>
-                            <div className="text-sm text-gray-500 mb-2">
-                              Date: {formatDateOnly(sale.saleDate)}
-                            </div>
-                            <button
-                              onClick={() => sale.productId && navigate(`/products/${sale.productId}`)}
-                              className="text-sm text-blue-600 hover:text-blue-800"
-                            >
-                              View Product Details →
-                            </button>
+                          <div>
+                            <p className="text-xs text-gray-500">
+                              Daily Revenue
+                            </p>
+
+                            <p className="font-bold text-green-600">
+                              {formatCurrency(group.totalSales)}
+                            </p>
                           </div>
+
                         </div>
+
+                        {group.sales.map((sale, saleIndex) =>
+                          renderSale(sale, saleIndex)
+                        )}
+
                       </div>
+                    ))
+
+                  ) : (
+
+                    <div className="space-y-4">
+                      {salesData.map((sale, index) =>
+                        renderSale(sale, index)
+                      )}
                     </div>
-                  ))
-                )}
-              </div>
-            ) : (
-              <div className="bg-white rounded-xl border border-gray-200 p-8 text-center">
-                <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                  <FiShoppingCart className="h-8 w-8 text-gray-400" />
+
+                  )}
+
                 </div>
-                <h3 className="text-lg font-semibold text-gray-800 mb-2">No Sales Found</h3>
-                <p className="text-gray-600 mb-4">
-                  {isShopkeeper() 
-                    ? 'You haven\'t made any sales yet. Start by creating your first sale.'
-                    : isBusinessOwnerOrAdmin()
-                    ? 'No sales have been recorded yet. Sales will appear here once created by shopkeepers.'
-                    : 'You do not have permission to view sales.'}
-                </p>
-                {isShopkeeper() && (
-                  <button
-                    onClick={handleAddOrder}
-                    className="inline-flex items-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white font-semibold rounded-lg shadow-sm transition-colors duration-200"
-                  >
-                    <FiPlus size={20} />
-                    <span>Create Your First Sale</span>
-                  </button>
-                )}
-              </div>
-            )}
+
+              ) : (
+
+                <div className="bg-white rounded-xl border p-10 text-center">
+
+                  <div className="w-16 h-16 mx-auto mb-4 bg-blue-50 text-blue-600 rounded-full flex items-center justify-center">
+                    <FiShoppingCart size={30} />
+                  </div>
+
+                  <h3 className="text-xl font-bold text-gray-800 mb-2">
+                    No Sales Found
+                  </h3>
+
+                  <p className="text-gray-500 mb-5">
+                    {isShopkeeper()
+                      ? "You haven't recorded any sales yet. Create your first sale."
+                      : "Sales transactions will appear here once recorded."
+                    }
+                  </p>
+
+                  {isShopkeeper() && (
+                    <button
+                      onClick={handleAddOrder}
+                      className="inline-flex items-center gap-2 px-6 py-3 bg-blue-700 text-white rounded-lg hover:bg-blue-800"
+                    >
+                      <FiPlus />
+                      Create First Sale
+                    </button>
+                  )}
+
+                </div>
+
+              )}
+
+            </section>
+
           </main>
 
           {/* Footer */}
-          <footer className="bg-white border-t border-gray-200 px-4 sm:px-6 py-4 mt-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between text-center sm:text-left">
-              <div className="text-gray-600 text-sm mb-2 sm:mb-0">
-                © 2024 {t('inventoryManagementSystem') || 'Inventory Management System'}. {t('allRightsReserved') || 'All rights reserved'}.
-              </div>
-              <div className="text-xs text-gray-500">
-                <span>{t('version') || 'Version'} 2.0.1</span>
-                <span className="mx-2">•</span>
-                <span>{t('lastUpdated') || 'Last updated'}: {new Date().toLocaleDateString()}</span>
-                <span className="mx-2">•</span>
-                <span>
-                  {t('loggedInAs') || 'Logged in as'}: {getUserDisplayName()}
-                  {hasUserName() && (
-                    <span> ({getUserFullName()})</span>
-                  )}
-                </span>
-              </div>
+          <footer className="bg-white border-t px-5 py-5 mt-8">
+
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm text-gray-500">
+
+              <p>
+                © {new Date().getFullYear()} BIE STORE.
+                All rights reserved.
+              </p>
+
+              <p>
+                Inventory Management System v2.0
+                {" • "}
+                Logged in as {getUserDisplayName()}
+              </p>
+
             </div>
+
           </footer>
+
         </div>
+
       </div>
 
-      {/* Loading Overlay */}
-      {isLoading && (
-        <div className="fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
-          <div className="bg-white rounded-xl p-6 shadow-xl">
-            <div className="flex items-center space-x-3">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600"></div>
-              <div className="text-gray-700 font-medium">{t('refreshing') || 'Refreshing data...'}</div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
