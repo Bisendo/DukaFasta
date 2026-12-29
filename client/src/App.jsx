@@ -20,6 +20,7 @@ import SalesReport from './Components/SalesReport';
 import Products from './pages/Products';
 import Expenses from './pages/Expenses';
 import OwnerSales from './pages/OwnerSales';
+import Profile from './pages/Profile';
 
 const App = () => {
   return (
@@ -44,6 +45,14 @@ const App = () => {
               element={
                 <ProtectedRoute>
                   <OwnerSales />
+                </ProtectedRoute>
+              }
+            />
+                           <Route
+              path="/profile"
+              element={
+                <ProtectedRoute>
+                  <Profile />
                 </ProtectedRoute>
               }
             />
@@ -137,7 +146,7 @@ const App = () => {
             />
 
             <Route
-              path="/shopkeeper-products"
+              path="/shopkeeper/products"
               element={
                 <ProtectedRoute>
                   <ShopkeeperProducts />

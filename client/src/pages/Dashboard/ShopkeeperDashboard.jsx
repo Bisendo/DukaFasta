@@ -6,44 +6,122 @@ import React, {
   useState
 } from "react";
 
-import { useNavigate } from "react-router-dom";
 import axios from "axios";
+import { useNavigate, useLocation } from "react-router-dom";
 import { API_BASE_URL } from "../../config";
-import Navbar from "../../Components/Navbar";
 
 import {
-  FiLogOut,
-  FiBox,
+  FiHome,
   FiShoppingCart,
-  FiPlus,
-  FiRefreshCw,
-  FiAlertCircle,
-  FiCheckCircle,
+  FiBox,
+  FiLogOut,
+  FiMenu,
   FiX,
+  FiRefreshCw,
+  FiUser,
+  FiCalendar,
+  FiSearch,
+  FiFilter,
+  FiChevronLeft,
+  FiChevronRight,
   FiPackage,
-  FiDollarSign,
+  FiTrendingUp,
+  FiAlertCircle,
+  FiShoppingBag,
+  FiCheck,
   FiEye,
   FiTag,
   FiLayers,
   FiHash,
-  FiSearch
+  FiDollarSign,
+  FiMail,
+  FiClock,
+  FiActivity,
+  FiArrowUpRight,
+  FiCheckCircle
 } from "react-icons/fi";
 
-// ==========================================
+// =====================================================
 // CONFIGURATION
-// ==========================================
+// =====================================================
 
 const API_URL = String(API_BASE_URL || "").replace(/\/+$/, "");
+
+const PRODUCTS_ENDPOINT = `${API_URL}/products`;
+const SALES_ENDPOINT = `${API_URL}/sales`;
+
+const ITEMS_PER_PAGE = 12;
 
 const DEFAULT_IMAGE =
   "https://images.unsplash.com/photo-1521572163474-6864f9cf17ab?w=500&h=500&fit=crop";
 
-// ==========================================
-// PRODUCT HELPERS
-// ==========================================
+// =====================================================
+// AUTHENTICATION HELPERS
+// =====================================================
 
-const getId = (item) =>
-  item?.id ?? item?.productId ?? item?._id ?? null;
+const getAccessToken = () => {
+  let user = {};
+
+  try {
+    user = JSON.parse(localStorage.getItem("user") || "{}");
+  } catch {
+    user = {};
+  }
+
+  return (
+    localStorage.getItem("authToken") ||
+    localStorage.getItem("accessToken") ||
+    localStorage.getItem("token") ||
+    user.token ||
+    user.accessToken ||
+    user.authToken ||
+    ""
+  );
+};
+
+const getLoggedInUser = () => {
+  try {
+    const user = JSON.parse(
+      localStorage.getItem("user") || "null"
+    );
+
+    if (!user) return null;
+
+    return {
+      ...user,
+
+      id: user.id ?? user.userId ?? user._id,
+
+      firstName:
+        user.firstName ||
+        localStorage.getItem("firstName") ||
+        "",
+
+      lastName:
+        user.lastName ||
+        localStorage.getItem("lastName") ||
+        "",
+
+      email:
+        user.email ||
+        localStorage.getItem("email") ||
+        ""
+    };
+  } catch (error) {
+    console.error("Invalid user information:", error);
+    return null;
+  }
+};
+
+// =====================================================
+// PRODUCT HELPERS
+// =====================================================
+
+const getId = (product) =>
+  product?.id ??
+  product?.productId ??
+  product?._id ??
+  null;
 
 const getProductName = (product) =>
   product?.description ||
@@ -63,14 +141,6 @@ const getStock = (product) =>
     ) || 0
   );
 
-const getPurchasePrice = (product) =>
-  Number(
-    product?.purchasePrice ??
-    product?.buyPrice ??
-    product?.buyingPrice ??
-    0
-  ) || 0;
-
 const getSellingPrice = (product) =>
   Number(
     product?.salesPrice ??
@@ -80,10 +150,18 @@ const getSellingPrice = (product) =>
     0
   ) || 0;
 
-const getProductCategory = (product) =>
+const getPurchasePrice = (product) =>
+  Number(
+    product?.purchasePrice ??
+    product?.buyPrice ??
+    product?.buyingPrice ??
+    0
+  ) || 0;
+
+const getCategory = (product) =>
   product?.category || "Uncategorized";
 
-const getProductSize = (product) => {
+const getSize = (product) => {
   const value =
     product?.size ??
     product?.sizes ??
@@ -94,7 +172,7 @@ const getProductSize = (product) => {
     : value || "—";
 };
 
-const getProductColor = (product) => {
+const getColor = (product) => {
   const value =
     product?.color ??
     product?.colors ??
@@ -125,16 +203,32 @@ const getProductImage = (product) => {
   return `${API_URL}/${path.replace(/^\/+/, "")}`;
 };
 
-// ==========================================
+// =====================================================
 // API RESPONSE HELPERS
-// ==========================================
+// =====================================================
 
-const extractArray = (response, keys = []) => {
-  if (Array.isArray(response)) return response;
+const extractArray = (response, depth = 0) => {
+  if (Array.isArray(response)) {
+    return response;
+  }
 
-  if (!response || typeof response !== "object") {
+  if (
+    !response ||
+    typeof response !== "object" ||
+    depth > 5
+  ) {
     return [];
   }
+
+  const keys = [
+    "products",
+    "sales",
+    "data",
+    "items",
+    "results",
+    "rows",
+    "records"
+  ];
 
   for (const key of keys) {
     if (Array.isArray(response[key])) {
@@ -149,21 +243,21 @@ const extractArray = (response, keys = []) => {
     ) {
       const result = extractArray(
         response[key],
-        keys
+        depth + 1
       );
 
-      if (result.length) return result;
+      if (result.length > 0) {
+        return result;
+      }
     }
   }
 
   return [];
 };
 
-const getErrorMessage = (error) =>
-  error?.response?.data?.message ||
-  error?.response?.data?.error ||
-  error?.message ||
-  "Something went wrong. Please try again.";
+// =====================================================
+// GENERAL HELPERS
+// =====================================================
 
 const formatCurrency = (amount) =>
   new Intl.NumberFormat("en-TZ", {
@@ -171,6 +265,12 @@ const formatCurrency = (amount) =>
     currency: "TZS",
     maximumFractionDigits: 0
   }).format(Number(amount) || 0);
+
+const getErrorMessage = (error) =>
+  error?.response?.data?.message ||
+  error?.response?.data?.error ||
+  error?.message ||
+  "Something went wrong. Please try again.";
 
 const formatDate = (date) => {
   if (!date) return "—";
@@ -190,6 +290,14 @@ const formatDate = (date) => {
   });
 };
 
+const getInitials = (user) => {
+  const initials = (
+    `${user?.firstName?.[0] || ""}${user?.lastName?.[0] || ""}`
+  ).toUpperCase();
+
+  return initials || user?.email?.[0]?.toUpperCase() || "SK";
+};
+
 const getSaleRevenue = (sale) => {
   const total = Number(sale?.totalPrice);
 
@@ -206,94 +314,137 @@ const getSaleRevenue = (sale) => {
   );
 };
 
+const getSaleSellerId = (sale) =>
+  sale?.shopkeeperId ??
+  sale?.shopkeeper?.id ??
+  sale?.shopkeeper?._id ??
+  null;
+
 const getStockStatus = (stock) => {
   if (stock <= 0) {
     return {
-      label: "Out of Stock",
-      style: "bg-red-100 text-red-700"
+      text: "Out of Stock",
+      className: "bg-red-100 text-red-700 border-red-200"
     };
   }
 
   if (stock <= 5) {
     return {
-      label: "Low Stock",
-      style: "bg-amber-100 text-amber-700"
+      text: "Low Stock",
+      className: "bg-amber-100 text-amber-700 border-amber-200"
     };
   }
 
   return {
-    label: "In Stock",
-    style: "bg-green-100 text-green-700"
+    text: "In Stock",
+    className: "bg-green-100 text-green-700 border-green-200"
   };
 };
 
-// ==========================================
+// =====================================================
 // MAIN COMPONENT
-// ==========================================
+// =====================================================
 
 const ShopkeeperDashboard = () => {
   const navigate = useNavigate();
+  const location = useLocation();
 
-  // ==========================================
-  // STATE
-  // ==========================================
-
-  const [shopkeeper, setShopkeeper] = useState(null);
-
-  const [productsList, setProductsList] = useState([]);
-  const [salesList, setSalesList] = useState([]);
-
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-
-  const [fetchError, setFetchError] = useState("");
-  const [notification, setNotification] = useState(null);
-
-  const [searchQuery, setSearchQuery] = useState("");
-  const [stockFilter, setStockFilter] = useState("All");
-
-  const [showSaleModal, setShowSaleModal] = useState(false);
-  const [selectedProduct, setSelectedProduct] = useState(null);
-
-  const [saleForm, setSaleForm] = useState({
-    productId: "",
-    quantity: ""
-  });
-
-  // ==========================================
+  // ===================================================
   // AUTHENTICATION
-  // ==========================================
+  // ===================================================
 
-  const getToken = useCallback(() => {
-    let user = {};
+  const [userData, setUserData] = useState(getLoggedInUser);
+  const [accessToken, setAccessToken] = useState(getAccessToken);
 
-    try {
-      user = JSON.parse(
-        localStorage.getItem("user") || "{}"
-      );
-    } catch {
-      user = {};
-    }
+  // ===================================================
+  // DASHBOARD STATE
+  // ===================================================
 
-    return (
-      localStorage.getItem("authToken") ||
-      localStorage.getItem("accessToken") ||
-      localStorage.getItem("token") ||
-      user.token ||
-      user.accessToken ||
-      user.authToken ||
-      ""
-    );
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const [products, setProducts] = useState([]);
+  const [sales, setSales] = useState([]);
+
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const [authError, setAuthError] = useState("");
+
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("all");
+  const [stockFilter, setStockFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("name");
+
+  const [currentPage, setCurrentPage] = useState(1);
+
+  const [currentDate] = useState(() =>
+    new Date().toLocaleDateString("en-TZ", {
+      weekday: "long",
+      year: "numeric",
+      month: "long",
+      day: "numeric"
+    })
+  );
+
+  // ===================================================
+  // NOTIFICATIONS
+  // ===================================================
+
+  const [successMessage, setSuccessMessage] = useState("");
+  const [notificationType, setNotificationType] = useState("success");
+
+  useEffect(() => {
+    if (!successMessage) return;
+
+    const timer = window.setTimeout(() => {
+      setSuccessMessage("");
+    }, 4500);
+
+    return () => window.clearTimeout(timer);
+  }, [successMessage]);
+
+  const notify = useCallback((message, type = "success") => {
+    setNotificationType(type);
+    setSuccessMessage(message);
   }, []);
 
-  const getAuthConfig = useCallback(() => ({
-    headers: {
-      Authorization: `Bearer ${getToken()}`
-    }
-  }), [getToken]);
+  // ===================================================
+  // PRODUCT INSPECTION
+  // ===================================================
 
-  const handleLogout = useCallback(() => {
+  const [inspectionProduct, setInspectionProduct] = useState(null);
+
+  // ===================================================
+  // SALE MODAL
+  // ===================================================
+
+  const [sellModalOpen, setSellModalOpen] = useState(false);
+  const [selectedProduct, setSelectedProduct] = useState(null);
+
+  const [sellQuantity, setSellQuantity] = useState(1);
+  const [isProcessingSale, setIsProcessingSale] = useState(false);
+
+  const [saleError, setSaleError] = useState("");
+
+  // ===================================================
+  // USER INFORMATION
+  // ===================================================
+
+  const getUserFullName = () =>
+    `${userData?.firstName || ""} ${userData?.lastName || ""}`.trim();
+
+  const getUserDisplayName = () =>
+    getUserFullName() ||
+    userData?.email?.split("@")[0] ||
+    "Shopkeeper";
+
+  const userInitials = getInitials(userData);
+
+  // ===================================================
+  // LOGOUT
+  // ===================================================
+
+  const clearUserData = useCallback(() => {
     [
       "authToken",
       "accessToken",
@@ -308,122 +459,143 @@ const ShopkeeperDashboard = () => {
       localStorage.removeItem(key);
     });
 
-    navigate("/login", { replace: true });
-  }, [navigate]);
+    setAccessToken("");
+    setUserData(null);
+  }, []);
 
-  // ==========================================
-  // NOTIFICATIONS
-  // ==========================================
+  const handleLogout = useCallback(() => {
+    clearUserData();
 
-  const showNotification = useCallback(
-    (message, type = "success") => {
-      setNotification({ message, type });
+    navigate("/login", {
+      replace: true
+    });
+  }, [clearUserData, navigate]);
 
-      window.setTimeout(() => {
-        setNotification((current) =>
-          current?.message === message
-            ? null
-            : current
-        );
-      }, 4500);
-    },
-    []
-  );
+  // ===================================================
+  // AUTHENTICATION CHECK
+  // ===================================================
 
-  // ==========================================
-  // FETCH OWNER PRODUCTS AND SHOPKEEPER SALES
-  // ==========================================
+  useEffect(() => {
+    const token = getAccessToken();
+    const user = getLoggedInUser();
 
-  const fetchData = useCallback(
-    async (user) => {
-      if (!user?.id) {
-        setFetchError("Shopkeeper ID is missing.");
-        return;
+    if (!token || !user || !user.id) {
+      handleLogout();
+      return;
+    }
+
+    const role = String(
+      user.role || user.userType || ""
+    ).toLowerCase();
+
+    if (role !== "shopkeeper") {
+      navigate(
+        role === "owner"
+          ? "/owner-dashboard"
+          : "/login",
+        { replace: true }
+      );
+
+      return;
+    }
+
+    setAccessToken(token);
+    setUserData(user);
+  }, [handleLogout, navigate]);
+
+  // ===================================================
+  // UNAUTHORIZED REQUEST
+  // ===================================================
+
+  const handleUnauthorized = useCallback(() => {
+    clearUserData();
+
+    navigate("/login", {
+      replace: true,
+      state: {
+        message: "Your session has expired. Please login again."
       }
+    });
+  }, [clearUserData, navigate]);
 
-      if (!API_URL) {
-        setFetchError("API_BASE_URL is missing.");
-        return;
-      }
+  // ===================================================
+  // FETCH DASHBOARD DATA
+  // ===================================================
 
-      setFetchError("");
+  const fetchDashboardData = useCallback(async () => {
+    const token = getAccessToken();
+    const user = getLoggedInUser();
 
-      const config = getAuthConfig();
+    if (!token || !user?.id) {
+      handleUnauthorized();
+      return;
+    }
+
+    if (!API_URL) {
+      setAuthError("API_BASE_URL is not configured.");
+      return;
+    }
+
+    setAuthError("");
+
+    try {
+      const config = {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json"
+        }
+      };
 
       const results = await Promise.allSettled([
-        // IMPORTANT:
-        // Backend must return products belonging
-        // to the owner linked to this shopkeeper.
-        axios.get(`${API_URL}/products`, config),
-
-        axios.get(`${API_URL}/sales`, config)
+        axios.get(PRODUCTS_ENDPOINT, config),
+        axios.get(SALES_ENDPOINT, config)
       ]);
 
       const errors = [];
 
-      // ==================================
-      // PRODUCTS CREATED BY OWNER
-      // ==================================
+      // OWNER PRODUCTS
 
       if (results[0].status === "fulfilled") {
         const response = results[0].value.data;
 
-        console.log("OWNER PRODUCTS RESPONSE:", response);
+        const productData = extractArray(response);
 
-        const products = extractArray(response, [
-          "products",
-          "data",
-          "items",
-          "results",
-          "rows",
-          "records"
-        ]).filter(
+        const validProducts = productData.filter(
           (product) =>
             product &&
             typeof product === "object" &&
-            getId(product) != null
+            getId(product) !== null
         );
 
+        // Product userId belongs to owner.
         // Do not filter by shopkeeper.id.
-        // Product.userId belongs to the OWNER.
-        setProductsList(products);
+
+        setProducts(validProducts);
 
         console.log(
-          "PRODUCTS DISPLAYED TO SHOPKEEPER:",
-          products
+          "OWNER PRODUCTS:",
+          validProducts
         );
       } else {
         console.error(
-          "PRODUCT FETCH ERROR:",
+          "PRODUCT ERROR:",
           results[0].reason?.response?.data ||
           results[0].reason
         );
 
-        setProductsList([]);
+        setProducts([]);
         errors.push("Could not load owner's products.");
       }
 
-      // ==================================
       // SHOPKEEPER SALES
-      // ==================================
 
       if (results[1].status === "fulfilled") {
         const response = results[1].value.data;
 
-        const allSales = extractArray(response, [
-          "sales",
-          "data",
-          "items",
-          "results",
-          "rows",
-          "records"
-        ]);
+        const allSales = extractArray(response);
 
         const mySales = allSales.filter((sale) => {
-          const sellerId =
-            sale?.shopkeeperId ??
-            sale?.shopkeeper?.id ??
-            sale?.shopkeeper?._id;
+          const sellerId = getSaleSellerId(sale);
 
           return (
             sellerId != null &&
@@ -431,1188 +603,1990 @@ const ShopkeeperDashboard = () => {
           );
         });
 
-        setSalesList(mySales);
+        setSales(mySales);
 
-        console.log("SHOPKEEPER SALES:", mySales);
+        console.log(
+          "SHOPKEEPER SALES:",
+          mySales
+        );
       } else {
         console.error(
-          "SALES FETCH ERROR:",
+          "SALES ERROR:",
           results[1].reason?.response?.data ||
           results[1].reason
         );
 
-        setSalesList([]);
+        setSales([]);
         errors.push("Could not load sales history.");
       }
 
       if (errors.length) {
-        setFetchError(errors.join(" "));
+        setAuthError(errors.join(" "));
       }
-    },
-    [getAuthConfig]
-  );
 
-  // ==========================================
-  // INITIAL LOAD
-  // ==========================================
+      // Handle unauthorized requests from either endpoint.
+      const unauthorized = results.some(
+        (result) =>
+          result.status === "rejected" &&
+          result.reason?.response?.status === 401
+      );
+
+      if (unauthorized) {
+        handleUnauthorized();
+      }
+
+    } catch (error) {
+      console.error("DASHBOARD ERROR:", error);
+      setAuthError(getErrorMessage(error));
+    }
+  }, [handleUnauthorized]);
+
+  // ===================================================
+  // INITIAL DATA LOAD
+  // ===================================================
 
   useEffect(() => {
-    const storedUser = localStorage.getItem("user");
-    const token = getToken();
+    const token = getAccessToken();
+    const user = getLoggedInUser();
 
-    if (!storedUser || !token) {
-      handleLogout();
-      return;
-    }
+    if (!token || !user?.id) return;
 
-    try {
-      const parsed = JSON.parse(storedUser);
+    const role = String(
+      user.role || user.userType || ""
+    ).toLowerCase();
 
-      const user = {
-        ...parsed,
+    if (role !== "shopkeeper") return;
 
-        id:
-          parsed?.id ??
-          parsed?.userId ??
-          parsed?._id,
+    let active = true;
 
-        firstName:
-          parsed?.firstName ||
-          localStorage.getItem("firstName") ||
-          "",
+    const load = async () => {
+      setIsLoading(true);
 
-        lastName:
-          parsed?.lastName ||
-          localStorage.getItem("lastName") ||
-          "",
-
-        email:
-          parsed?.email ||
-          localStorage.getItem("email") ||
-          ""
-      };
-
-      const role = String(
-        user.role || user.userType || ""
-      ).toLowerCase();
-
-      if (role !== "shopkeeper" || !user.id) {
-        handleLogout();
-        return;
+      try {
+        await fetchDashboardData();
+      } finally {
+        if (active) {
+          setIsLoading(false);
+        }
       }
+    };
 
-      setShopkeeper(user);
+    load();
 
-      fetchData(user).finally(() => {
-        setLoading(false);
-      });
-    } catch (error) {
-      console.error("USER AUTH ERROR:", error);
-      handleLogout();
-    }
-  }, [fetchData, getToken, handleLogout]);
+    return () => {
+      active = false;
+    };
+  }, [fetchDashboardData]);
 
-  // ==========================================
-  // REFRESH
-  // ==========================================
+  // ===================================================
+  // REFRESH DASHBOARD
+  // ===================================================
 
-  const refreshData = async () => {
-    if (refreshing || !shopkeeper) return;
+  const handleRefresh = async () => {
+    if (isRefreshing || isLoading) return;
 
-    setRefreshing(true);
+    setIsRefreshing(true);
 
     try {
-      await fetchData(shopkeeper);
+      await fetchDashboardData();
 
-      showNotification(
-        "Dashboard refreshed successfully.",
-        "success"
-      );
+      notify("Dashboard refreshed successfully.");
     } catch (error) {
-      showNotification(getErrorMessage(error), "error");
+      notify(getErrorMessage(error), "error");
     } finally {
-      setRefreshing(false);
+      setIsRefreshing(false);
     }
   };
 
-  // ==========================================
-  // STATISTICS
-  // ==========================================
+  // ===================================================
+  // PRODUCT CATEGORIES
+  // ===================================================
+
+  const categories = useMemo(() => {
+    return [
+      ...new Set(
+        products
+          .map((product) => product.category)
+          .filter(Boolean)
+      )
+    ];
+  }, [products]);
+
+  // ===================================================
+  // DASHBOARD STATISTICS
+  // ===================================================
 
   const stats = useMemo(() => {
-    const totalUnits = productsList.reduce(
+    const totalUnits = products.reduce(
       (sum, product) => sum + getStock(product),
       0
     );
 
-    const totalRevenue = salesList.reduce(
+    const totalRevenue = sales.reduce(
       (sum, sale) => sum + getSaleRevenue(sale),
       0
     );
 
+    const lowStockItems = products.filter(
+      (product) => {
+        const stock = getStock(product);
+        return stock > 0 && stock <= 5;
+      }
+    ).length;
+
+    const outOfStockItems = products.filter(
+      (product) => getStock(product) <= 0
+    ).length;
+
     return {
-      products: productsList.length,
-      sales: salesList.length,
+      totalProducts: products.length,
       totalUnits,
       totalRevenue,
-
-      lowStock: productsList.filter(
-        (product) =>
-          getStock(product) > 0 &&
-          getStock(product) <= 5
-      ).length,
-
-      outOfStock: productsList.filter(
-        (product) => getStock(product) <= 0
-      ).length
+      totalSales: sales.length,
+      lowStockItems,
+      outOfStockItems
     };
-  }, [productsList, salesList]);
+  }, [products, sales]);
 
-  // ==========================================
-  // PRODUCT SEARCH AND FILTER
-  // ==========================================
+  // ===================================================
+  // FILTER AND SORT PRODUCTS
+  // ===================================================
 
   const filteredProducts = useMemo(() => {
-    const term = searchQuery.trim().toLowerCase();
+    let result = [...products];
 
-    return productsList.filter((product) => {
-      const searchable = [
-        getProductName(product),
-        product.category,
-        product.sku,
-        getProductSize(product),
-        getProductColor(product),
-        getId(product)
-      ]
-        .join(" ")
-        .toLowerCase();
+    const search = searchTerm.trim().toLowerCase();
 
-      const stock = getStock(product);
+    if (search) {
+      result = result.filter((product) => {
+        const searchable = [
+          getProductName(product),
+          product.category,
+          product.sku,
+          getSize(product),
+          getColor(product),
+          getId(product)
+        ]
+          .join(" ")
+          .toLowerCase();
 
-      const matchesSearch =
-        !term || searchable.includes(term);
+        return searchable.includes(search);
+      });
+    }
 
-      const matchesStock =
-        stockFilter === "All" ||
-        (stockFilter === "Available" && stock > 5) ||
-        (stockFilter === "Low" && stock > 0 && stock <= 5) ||
-        (stockFilter === "Out" && stock <= 0);
-
-      return matchesSearch && matchesStock;
-    });
-  }, [productsList, searchQuery, stockFilter]);
-
-  // ==========================================
-  // PRODUCTS AVAILABLE FOR SALE
-  // ==========================================
-
-  const availableProducts = useMemo(
-    () =>
-      productsList.filter(
-        (product) => getStock(product) > 0
-      ),
-    [productsList]
-  );
-
-  const saleProduct = useMemo(
-    () =>
-      productsList.find(
+    if (selectedCategory !== "all") {
+      result = result.filter(
         (product) =>
-          String(getId(product)) ===
-          String(saleForm.productId)
-      ) || null,
-    [productsList, saleForm.productId]
+          product.category === selectedCategory
+      );
+    }
+
+    if (stockFilter === "available") {
+      result = result.filter(
+        (product) => getStock(product) > 5
+      );
+    }
+
+    if (stockFilter === "low") {
+      result = result.filter((product) => {
+        const stock = getStock(product);
+        return stock > 0 && stock <= 5;
+      });
+    }
+
+    if (stockFilter === "out") {
+      result = result.filter(
+        (product) => getStock(product) <= 0
+      );
+    }
+
+    switch (sortBy) {
+      case "name":
+        result.sort((a, b) =>
+          getProductName(a).localeCompare(getProductName(b))
+        );
+        break;
+
+      case "stock_high":
+        result.sort(
+          (a, b) => getStock(b) - getStock(a)
+        );
+        break;
+
+      case "stock_low":
+        result.sort(
+          (a, b) => getStock(a) - getStock(b)
+        );
+        break;
+
+      case "price_high":
+        result.sort(
+          (a, b) =>
+            getSellingPrice(b) - getSellingPrice(a)
+        );
+        break;
+
+      case "price_low":
+        result.sort(
+          (a, b) =>
+            getSellingPrice(a) - getSellingPrice(b)
+        );
+        break;
+
+      case "newest":
+        result.sort(
+          (a, b) =>
+            new Date(b.createdAt || 0) -
+            new Date(a.createdAt || 0)
+        );
+        break;
+
+      default:
+        break;
+    }
+
+    return result;
+  }, [
+    products,
+    searchTerm,
+    selectedCategory,
+    stockFilter,
+    sortBy
+  ]);
+
+  // ===================================================
+  // RESET PAGINATION
+  // ===================================================
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [
+    searchTerm,
+    selectedCategory,
+    stockFilter,
+    sortBy
+  ]);
+
+  // ===================================================
+  // PAGINATION
+  // ===================================================
+
+  const totalPages = Math.max(
+    1,
+    Math.ceil(filteredProducts.length / ITEMS_PER_PAGE)
   );
 
-  // ==========================================
-  // SALE FORM
-  // ==========================================
+  const safeCurrentPage = Math.min(
+    currentPage,
+    totalPages
+  );
 
-  const handleSaleChange = (event) => {
-    const { name, value } = event.target;
+  const firstIndex =
+    (safeCurrentPage - 1) * ITEMS_PER_PAGE;
 
-    setSaleForm((previous) => ({
-      ...previous,
-      [name]: value
-    }));
+  const lastIndex =
+    firstIndex + ITEMS_PER_PAGE;
+
+  const currentProducts = filteredProducts.slice(
+    firstIndex,
+    lastIndex
+  );
+
+  // ===================================================
+  // SALE MODAL
+  // ===================================================
+
+  const openSellModal = (product) => {
+    if (getStock(product) <= 0) {
+      notify("This product is out of stock.", "error");
+      return;
+    }
+
+    setSelectedProduct(product);
+    setSellQuantity(1);
+    setSaleError("");
+    setSellModalOpen(true);
   };
 
-  const closeSaleModal = () => {
-    if (submitting) return;
+  const closeSellModal = () => {
+    if (isProcessingSale) return;
 
-    setShowSaleModal(false);
-
-    setSaleForm({
-      productId: "",
-      quantity: ""
-    });
+    setSellModalOpen(false);
+    setSelectedProduct(null);
+    setSellQuantity(1);
+    setSaleError("");
   };
 
-  // ==========================================
-  // CREATE SALE
-  // ==========================================
+  // ===================================================
+  // QUANTITY
+  // ===================================================
 
-  const submitSale = async (event) => {
-    event.preventDefault();
+  const handleQuantityChange = (value) => {
+    const maximum = getStock(selectedProduct);
 
-    if (submitting || !shopkeeper) return;
+    if (!maximum) return;
 
-    const product = saleProduct;
-    const quantity = Number(saleForm.quantity);
+    const quantity = Math.max(
+      1,
+      Math.min(Number(value) || 1, maximum)
+    );
 
-    if (!product) {
-      showNotification("Select a valid product.", "error");
+    setSellQuantity(quantity);
+  };
+
+  // ===================================================
+  // SALE TOTAL
+  // ===================================================
+
+  const totalSaleAmount =
+    sellQuantity * getSellingPrice(selectedProduct);
+
+  // ===================================================
+  // PROCESS SALE
+  // ===================================================
+
+  const handleProcessSale = async () => {
+    if (!selectedProduct || !userData?.id) {
+      setSaleError("Product or shopkeeper information is missing.");
+      return;
+    }
+
+    const token = getAccessToken();
+
+    if (!token) {
+      handleUnauthorized();
+      return;
+    }
+
+    const productId = getId(selectedProduct);
+    const availableStock = getStock(selectedProduct);
+
+    if (!productId) {
+      setSaleError("Invalid product ID.");
       return;
     }
 
     if (
-      !Number.isInteger(quantity) ||
-      quantity <= 0
+      !Number.isInteger(Number(sellQuantity)) ||
+      Number(sellQuantity) <= 0
     ) {
-      showNotification("Enter a valid quantity.", "error");
+      setSaleError("Enter a valid quantity.");
       return;
     }
 
-    if (quantity > getStock(product)) {
-      showNotification(
-        `Insufficient stock. Available: ${getStock(product)} units.`,
-        "error"
+    if (Number(sellQuantity) > availableStock) {
+      setSaleError(
+        `Only ${availableStock} units are available.`
       );
       return;
     }
 
-    setSubmitting(true);
+    setIsProcessingSale(true);
+    setSaleError("");
 
     try {
+      const saleData = {
+        productId,
+        quantity: Number(sellQuantity),
+        shopkeeperId: userData.id
+      };
+
+      console.log("SUBMITTING SALE:", saleData);
+
       const response = await axios.post(
-        `${API_URL}/sales`,
+        SALES_ENDPOINT,
+        saleData,
         {
-          productId: getId(product),
-          quantity,
-          shopkeeperId: shopkeeper.id
-        },
-        getAuthConfig()
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json"
+          }
+        }
       );
 
-      console.log("SALE CREATED:", response.data);
+      console.log("SALE RESPONSE:", response.data);
 
-      setShowSaleModal(false);
+      if (response.data?.success === false) {
+        throw new Error(
+          response.data?.message || "Sale failed."
+        );
+      }
 
-      setSaleForm({
-        productId: "",
-        quantity: ""
-      });
+      const completedAmount = totalSaleAmount;
 
-      // Reload the owner's inventory and sales.
-      // The database remains the source of truth.
-      await fetchData(shopkeeper);
+      setSellModalOpen(false);
+      setSelectedProduct(null);
+      setSellQuantity(1);
 
-      showNotification(
-        "Sale recorded successfully!",
-        "success"
+      notify(
+        `Sale completed successfully! Total: ${formatCurrency(completedAmount)}`
       );
+
+      // Reload database inventory and sales.
+
+      await fetchDashboardData();
+
     } catch (error) {
       console.error(
-        "SALE CREATION ERROR:",
+        "SALE PROCESSING ERROR:",
         error.response?.data || error
       );
 
-      showNotification(
-        getErrorMessage(error),
-        "error"
-      );
+      if (error.response?.status === 401) {
+        handleUnauthorized();
+      } else if (error.response?.status === 403) {
+        setSaleError(
+          "You do not have permission to process this sale."
+        );
+      } else {
+        setSaleError(getErrorMessage(error));
+      }
+
     } finally {
-      setSubmitting(false);
+      setIsProcessingSale(false);
     }
   };
 
-  // ==========================================
+  // ===================================================
+  // NAVIGATION
+  // ===================================================
+
+  const menuItems = [
+    {
+      icon: FiHome,
+      text: "Dashboard",
+      path: "/shopkeeper-dashboard"
+    },
+    {
+      icon: FiBox,
+      text: "Products",
+      path: "/shopkeeper/products"
+    }
+  ];
+
+  const handleNavigation = (path) => {
+    setSidebarOpen(false);
+    navigate(path);
+  };
+
+  // ===================================================
   // LOADING
-  // ==========================================
+  // ===================================================
 
-  if (loading) {
+  if (!accessToken || !userData) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-100">
+      <div className="flex min-h-screen items-center justify-center bg-gray-50">
         <div className="text-center">
-          <div className="w-12 h-12 border-4 border-yellow-500 border-t-transparent rounded-full animate-spin mx-auto" />
+          <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
 
-          <p className="mt-4 font-semibold text-gray-600">
-            Loading your BIE STORE dashboard...
+          <p className="mt-4 font-semibold text-gray-700">
+            Verifying your session...
           </p>
         </div>
       </div>
     );
   }
 
-  if (!shopkeeper) return null;
-
-  // ==========================================
+  // ===================================================
   // MAIN UI
-  // ==========================================
+  // ===================================================
 
   return (
-    <div className="min-h-screen bg-gray-100 text-gray-800">
-      <Navbar />
+    <div className="min-h-screen bg-gray-50">
 
       {/* NOTIFICATION */}
 
-      {notification && (
-        <div className="fixed top-5 right-5 z-[200] w-[calc(100%-40px)] max-w-md bg-white rounded-xl shadow-xl border p-4">
-          <div className="flex items-start gap-3">
-            {notification.type === "success" ? (
-              <FiCheckCircle className="text-green-600 text-xl shrink-0" />
-            ) : (
-              <FiAlertCircle className="text-red-600 text-xl shrink-0" />
-            )}
+      {successMessage && (
+        <div
+          className={`fixed right-4 top-4 z-[200] flex w-[calc(100%-32px)] max-w-md items-center gap-3 rounded-xl px-5 py-4 text-white shadow-xl ${
+            notificationType === "success"
+              ? "bg-green-600"
+              : "bg-red-600"
+          }`}
+        >
+          {notificationType === "success" ? (
+            <FiCheckCircle size={22} />
+          ) : (
+            <FiAlertCircle size={22} />
+          )}
 
-            <p className="flex-1 text-sm font-semibold">
-              {notification.message}
-            </p>
+          <p className="flex-1 text-sm font-semibold">
+            {successMessage}
+          </p>
 
-            <button
-              type="button"
-              onClick={() => setNotification(null)}
-              aria-label="Close notification"
-            >
-              <FiX />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setSuccessMessage("")}
+            className="rounded p-1 hover:bg-white/10"
+          >
+            <FiX />
+          </button>
         </div>
       )}
 
-      <main className="max-w-7xl mx-auto p-4 sm:p-6 lg:p-8">
+      {/* MOBILE OVERLAY */}
 
-        {/* HEADER */}
+      {sidebarOpen && (
+        <div
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
+        />
+      )}
 
-        <section className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-8">
+      {/* =================================================
+          SIDEBAR
+      ================================================= */}
+
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 flex w-72 flex-col bg-gradient-to-b from-blue-950 to-blue-900 text-white transition-transform duration-300 ${
+          sidebarOpen
+            ? "translate-x-0"
+            : "-translate-x-full lg:translate-x-0"
+        }`}
+      >
+
+        {/* BRAND */}
+
+        <div className="flex h-20 items-center justify-between border-b border-white/10 px-6">
           <div>
-            <p className="text-xs uppercase tracking-widest text-yellow-600 font-bold">
-              BIE STORE / MANAGEMENT
-            </p>
-
-            <h1 className="text-3xl font-black text-gray-900 mt-2">
-              Shopkeeper Dashboard
+            <h1 className="text-2xl font-black tracking-wide">
+              BIE<span className="text-orange-400">.</span>BRAND
             </h1>
 
-            <p className="text-sm text-gray-500 mt-2">
-              Welcome back, {shopkeeper.firstName || "Shopkeeper"}{" "}
-              {shopkeeper.lastName || ""}.
+            <p className="mt-1 text-xs text-blue-200">
+              Shopkeeper Dashboard
             </p>
           </div>
 
-          <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={refreshData}
-              disabled={refreshing}
-              className="flex items-center gap-2 px-4 py-3 rounded-xl bg-white border font-semibold text-sm hover:bg-gray-50 disabled:opacity-50"
-            >
-              <FiRefreshCw className={refreshing ? "animate-spin" : ""} />
-              {refreshing ? "Refreshing..." : "Refresh"}
-            </button>
-
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="flex items-center gap-2 px-4 py-3 rounded-xl bg-red-500 text-white font-semibold text-sm hover:bg-red-600"
-            >
-              <FiLogOut />
-              Logout
-            </button>
-          </div>
-        </section>
-
-        {/* FETCH ERROR */}
-
-        {fetchError && (
-          <div className="mb-6 p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-sm">
-            <div className="flex gap-2 items-start">
-              <FiAlertCircle className="shrink-0 mt-0.5" />
-              <p>{fetchError}</p>
-            </div>
-          </div>
-        )}
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(false)}
+            className="rounded-lg p-2 hover:bg-white/10 lg:hidden"
+          >
+            <FiX size={22} />
+          </button>
+        </div>
 
         {/* PROFILE */}
 
-        <section className="mb-8 p-6 sm:p-8 rounded-2xl bg-gradient-to-r from-gray-900 to-gray-700 text-white shadow-lg">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-5">
-            <div>
-              <p className="text-xs uppercase tracking-wider text-gray-300">
-                Store Staff
-              </p>
-
-              <h2 className="text-2xl font-black mt-2">
-                {shopkeeper.firstName} {shopkeeper.lastName}
-              </h2>
-
-              <p className="text-sm text-gray-300 mt-2">
-                {shopkeeper.email || "No email available"}
-              </p>
-
-              <p className="text-xs text-gray-400 mt-1">
-                Role: Shopkeeper
-              </p>
+        <div className="border-b border-white/10 p-5">
+          <div className="flex items-center gap-3">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-blue-600 text-lg font-black">
+              {userInitials}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowSaleModal(true)}
-              disabled={
-                availableProducts.length === 0 ||
-                submitting
-              }
-              className="flex items-center gap-2 px-6 py-3 bg-yellow-500 hover:bg-yellow-600 text-gray-900 rounded-xl font-bold text-sm disabled:opacity-50"
-            >
-              <FiPlus />
-              Make New Sale
-            </button>
-          </div>
-        </section>
+            <div className="min-w-0">
+              <p className="truncate font-bold">
+                {getUserDisplayName()}
+              </p>
 
-        {/* STATISTICS */}
-
-        <section className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5 mb-8">
-          <StatCard
-            icon={<FiBox />}
-            title="Total Products"
-            value={stats.products}
-            description="Owner's products"
-            color="green"
-          />
-
-          <StatCard
-            icon={<FiPackage />}
-            title="Units in Stock"
-            value={stats.totalUnits}
-            description="Available clothing units"
-            color="blue"
-          />
-
-          <StatCard
-            icon={<FiShoppingCart />}
-            title="Sales Made"
-            value={stats.sales}
-            description="Your transactions"
-            color="yellow"
-          />
-
-          <StatCard
-            icon={<FiDollarSign />}
-            title="Total Revenue"
-            value={formatCurrency(stats.totalRevenue)}
-            description="Your sales revenue"
-            color="purple"
-          />
-        </section>
-
-        {/* STOCK ALERTS */}
-
-        <section className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-8">
-          <div className="bg-amber-50 border border-amber-100 rounded-2xl p-5">
-            <div className="flex items-center gap-3">
-              <FiAlertCircle className="text-amber-600 text-2xl" />
-
-              <div>
-                <h3 className="font-black text-amber-900">
-                  Low Stock
-                </h3>
-
-                <p className="text-sm text-amber-800 mt-1">
-                  {stats.lowStock} products need restocking.
-                </p>
-              </div>
+              <p className="mt-1 text-xs text-blue-200">
+                Shopkeeper
+              </p>
             </div>
           </div>
 
-          <div className="bg-red-50 border border-red-100 rounded-2xl p-5">
-            <div className="flex items-center gap-3">
-              <FiPackage className="text-red-600 text-2xl" />
+          <div className="mt-4 flex items-center gap-2 text-xs text-blue-200">
+            <FiMail size={13} />
 
-              <div>
-                <h3 className="font-black text-red-900">
-                  Out of Stock
-                </h3>
-
-                <p className="text-sm text-red-800 mt-1">
-                  {stats.outOfStock} products unavailable.
-                </p>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* OWNER PRODUCTS */}
-
-        <section className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 sm:p-6 mb-8">
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
-            <div>
-              <h2 className="text-xl font-black">
-                Owner's Products
-              </h2>
-
-              <p className="text-xs text-gray-400 mt-1">
-                Products created and managed by your store owner.
-              </p>
-            </div>
-
-            <span className="text-sm font-bold text-blue-600">
-              {filteredProducts.length} products
+            <span className="truncate">
+              {userData.email || "No email available"}
             </span>
           </div>
+        </div>
 
-          {/* SEARCH */}
+        {/* MENU */}
 
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_200px] gap-3 mb-5">
-            <div className="relative">
-              <FiSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" />
+        <nav className="flex-1 space-y-2 overflow-y-auto p-4">
+          <p className="mb-4 px-3 text-xs font-bold uppercase tracking-widest text-blue-300">
+            Main Menu
+          </p>
 
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                placeholder="Search product, SKU, category, size or colour..."
-                className="w-full pl-11 pr-4 py-3 border border-gray-200 rounded-xl outline-none focus:border-yellow-500 focus:ring-2 focus:ring-yellow-100 text-sm"
-              />
+          {menuItems.map((item) => {
+            const Icon = item.icon;
+
+            const active =
+              location.pathname === item.path;
+
+            return (
+              <button
+                type="button"
+                key={item.path}
+                onClick={() => handleNavigation(item.path)}
+                className={`flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition ${
+                  active
+                    ? "bg-blue-600 text-white shadow-lg"
+                    : "text-blue-100 hover:bg-blue-800"
+                }`}
+              >
+                <Icon size={19} />
+
+                {item.text}
+
+                {active && (
+                  <span className="ml-auto h-2 w-2 rounded-full bg-white" />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* INVENTORY SUMMARY */}
+
+        <div className="mx-4 mb-4 rounded-xl bg-blue-900/70 p-4">
+          <p className="mb-4 text-xs font-bold uppercase tracking-wider text-blue-200">
+            Inventory Overview
+          </p>
+
+          <div className="space-y-3 text-xs">
+            <div className="flex justify-between">
+              <span className="text-blue-200">Products</span>
+              <span className="font-bold">
+                {stats.totalProducts}
+              </span>
             </div>
 
-            <select
-              value={stockFilter}
-              onChange={(event) => setStockFilter(event.target.value)}
-              className="w-full px-4 py-3 border border-gray-200 rounded-xl outline-none focus:border-yellow-500 text-sm bg-white"
-            >
-              <option value="All">All stock status</option>
-              <option value="Available">In stock</option>
-              <option value="Low">Low stock</option>
-              <option value="Out">Out of stock</option>
-            </select>
+            <div className="flex justify-between">
+              <span className="text-blue-200">Total Units</span>
+              <span className="font-bold">
+                {stats.totalUnits}
+              </span>
+            </div>
+
+            <div className="flex justify-between">
+              <span className="text-blue-200">Low Stock</span>
+              <span className="font-bold text-yellow-300">
+                {stats.lowStockItems}
+              </span>
+            </div>
+
+            <div className="flex justify-between">
+              <span className="text-blue-200">Out of Stock</span>
+              <span className="font-bold text-red-300">
+                {stats.outOfStockItems}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* LOGOUT */}
+
+        <div className="border-t border-white/10 p-4">
+          <button
+            type="button"
+            onClick={handleLogout}
+            className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-bold text-red-300 transition hover:bg-red-500/10"
+          >
+            <FiLogOut size={19} />
+            Logout
+          </button>
+        </div>
+      </aside>
+
+      {/* =================================================
+          MAIN PAGE
+      ================================================= */}
+
+      <div className="min-h-screen lg:ml-72">
+
+        {/* HEADER */}
+
+        <header className="border-b border-gray-200 bg-white px-4 py-5 shadow-sm sm:px-8">
+
+          <div className="flex flex-wrap items-center justify-between gap-4">
+
+            <div className="flex items-center gap-3">
+
+              <button
+                type="button"
+                onClick={() => setSidebarOpen(true)}
+                className="rounded-lg p-2 hover:bg-gray-100 lg:hidden"
+              >
+                <FiMenu size={23} />
+              </button>
+
+              <div>
+                <div className="hidden items-center gap-2 text-xs text-gray-400 sm:flex">
+                  <FiHome />
+                  Dashboard
+                  <span>›</span>
+
+                  <span className="font-bold text-blue-600">
+                    Overview
+                  </span>
+                </div>
+
+                <h1 className="mt-1 text-2xl font-black text-gray-800 sm:text-3xl">
+                  Shopkeeper Dashboard
+                </h1>
+
+                <p className="mt-1 flex items-center gap-2 text-xs text-gray-500 sm:text-sm">
+                  <FiCalendar />
+                  {currentDate}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3">
+
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={isRefreshing || isLoading}
+                className="flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm font-bold text-gray-700 transition hover:bg-gray-50 disabled:opacity-50"
+              >
+                <FiRefreshCw
+                  className={
+                    isRefreshing ? "animate-spin" : ""
+                  }
+                />
+
+                <span className="hidden sm:inline">
+                  {isRefreshing ? "Refreshing..." : "Refresh"}
+                </span>
+              </button>
+
+              <div className="flex items-center gap-3 border-l border-gray-200 pl-3">
+                <div className="hidden text-right sm:block">
+                  <p className="max-w-36 truncate text-sm font-bold text-gray-800">
+                    {getUserDisplayName()}
+                  </p>
+
+                  <p className="text-xs text-gray-500">
+                    Shopkeeper
+                  </p>
+                </div>
+
+                <div className="flex h-11 w-11 items-center justify-center rounded-full bg-blue-700 font-black text-white">
+                  {userInitials}
+                </div>
+              </div>
+            </div>
           </div>
 
-          {/* PRODUCTS TABLE */}
+          {/* WELCOME BANNER */}
 
-          {productsList.length === 0 ? (
-            <EmptyState
-              icon={<FiPackage />}
-              message="No owner products found."
-              description="Products created by your store owner will appear here once the backend returns the owner's inventory."
+          <div className="mt-6 overflow-hidden rounded-2xl bg-gradient-to-r from-blue-700 via-blue-800 to-indigo-900 p-6 text-white shadow-lg">
+            <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
+
+              <div>
+                <p className="text-xs font-bold uppercase tracking-widest text-blue-200">
+                  Shopkeeper Workspace
+                </p>
+
+                <h2 className="mt-3 text-2xl font-black sm:text-3xl">
+                  Welcome, {getUserDisplayName()}!
+                </h2>
+
+                <p className="mt-3 max-w-xl text-sm leading-6 text-blue-100">
+                  Manage your daily store activities, monitor
+                  your owner's inventory, track your sales
+                  and serve your customers efficiently.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigate("/shopkeeper/products")
+                  }
+                  className="mt-5 inline-flex items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-bold text-blue-800 transition hover:bg-blue-50"
+                >
+                  <FiShoppingBag />
+                  View Products
+                  <FiArrowUpRight />
+                </button>
+              </div>
+
+              <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-2xl bg-white/10">
+                <FiActivity size={40} />
+              </div>
+            </div>
+          </div>
+        </header>
+
+        {/* =================================================
+            PAGE CONTENT
+        ================================================= */}
+
+        <main className="space-y-7 p-4 sm:p-6 lg:p-8">
+
+          {/* ERROR */}
+
+          {authError && (
+            <div className="flex flex-col gap-4 rounded-xl border border-red-200 bg-red-50 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-3 text-red-700">
+                <FiAlertCircle
+                  size={22}
+                  className="mt-0.5 shrink-0"
+                />
+
+                <p className="text-sm font-semibold">
+                  {authError}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={isRefreshing}
+                className="rounded-lg bg-red-600 px-4 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
+          {/* =================================================
+              STATISTICS
+          ================================================= */}
+
+          <section className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+
+            <StatCard
+              title="Total Products"
+              value={stats.totalProducts}
+              description="Owner's available products"
+              icon={FiBox}
+              color="blue"
             />
-          ) : filteredProducts.length === 0 ? (
-            <EmptyState
-              icon={<FiSearch />}
-              message="No matching products."
-              description="Try another search or change the stock filter."
+
+            <StatCard
+              title="Units in Stock"
+              value={stats.totalUnits}
+              description="Units available in inventory"
+              icon={FiTrendingUp}
+              color="green"
             />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1050px] text-left">
-                <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                  <tr>
-                    <th className="px-4 py-4">Product</th>
-                    <th className="px-4 py-4">Category</th>
-                    <th className="px-4 py-4">Size</th>
-                    <th className="px-4 py-4">Colour</th>
-                    <th className="px-4 py-4">Selling Price</th>
-                    <th className="px-4 py-4">Stock</th>
-                    <th className="px-4 py-4">Status</th>
-                    <th className="px-4 py-4">Action</th>
-                  </tr>
-                </thead>
 
-                <tbody className="divide-y divide-gray-100">
-                  {filteredProducts.map((product) => {
-                    const stock = getStock(product);
-                    const purchase = getPurchasePrice(product);
-                    const selling = getSellingPrice(product);
-                    const status = getStockStatus(stock);
+            <StatCard
+              title="Sales Made"
+              value={stats.totalSales}
+              description="Your recorded transactions"
+              icon={FiShoppingCart}
+              color="yellow"
+            />
 
-                    return (
-                      <tr
-                        key={getId(product)}
-                        className="hover:bg-gray-50 transition"
+            <StatCard
+              title="Total Revenue"
+              value={formatCurrency(stats.totalRevenue)}
+              description="Revenue from your sales"
+              icon={FiDollarSign}
+              color="purple"
+            />
+
+          </section>
+
+          {/* =================================================
+              STOCK ALERTS
+          ================================================= */}
+
+          <section className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-amber-200 bg-amber-50 p-5">
+              <div className="flex items-center gap-3">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-amber-100 text-amber-600">
+                  <FiAlertCircle size={24} />
+                </div>
+
+                <div>
+                  <h3 className="font-black text-amber-900">
+                    Low Stock
+                  </h3>
+
+                  <p className="mt-1 text-xs text-amber-700">
+                    Products needing restocking
+                  </p>
+                </div>
+              </div>
+
+              <span className="text-3xl font-black text-amber-700">
+                {stats.lowStockItems}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-red-200 bg-red-50 p-5">
+              <div className="flex items-center gap-3">
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-red-100 text-red-600">
+                  <FiPackage size={24} />
+                </div>
+
+                <div>
+                  <h3 className="font-black text-red-900">
+                    Out of Stock
+                  </h3>
+
+                  <p className="mt-1 text-xs text-red-700">
+                    Products currently unavailable
+                  </p>
+                </div>
+              </div>
+
+              <span className="text-3xl font-black text-red-700">
+                {stats.outOfStockItems}
+              </span>
+            </div>
+
+          </section>
+
+          {/* =================================================
+              QUICK ACTIONS
+          ================================================= */}
+
+          <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
+
+            <div className="mb-5">
+              <h2 className="text-lg font-black text-gray-800">
+                Quick Actions
+              </h2>
+
+              <p className="mt-1 text-xs text-gray-500">
+                Access your most frequently used tools.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+
+              <button
+                type="button"
+                onClick={() =>
+                  navigate("/shopkeeper/products")
+                }
+                className="flex items-center gap-4 rounded-xl border border-blue-100 bg-blue-50 p-4 text-left transition hover:bg-blue-100"
+              >
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-600 text-white">
+                  <FiBox size={23} />
+                </div>
+
+                <div className="flex-1">
+                  <p className="font-black text-gray-800">
+                    Manage Products
+                  </p>
+
+                  <p className="mt-1 text-xs text-gray-500">
+                    Browse available store inventory
+                  </p>
+                </div>
+
+                <FiArrowUpRight className="text-blue-600" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const firstAvailable = products.find(
+                    (product) => getStock(product) > 0
+                  );
+
+                  if (firstAvailable) {
+                    openSellModal(firstAvailable);
+                  } else {
+                    notify(
+                      "There are no available products to sell.",
+                      "error"
+                    );
+                  }
+                }}
+                className="flex items-center gap-4 rounded-xl border border-green-100 bg-green-50 p-4 text-left transition hover:bg-green-100"
+              >
+                <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-green-600 text-white">
+                  <FiShoppingCart size={23} />
+                </div>
+
+                <div className="flex-1">
+                  <p className="font-black text-gray-800">
+                    Make a Sale
+                  </p>
+
+                  <p className="mt-1 text-xs text-gray-500">
+                    Start a customer transaction
+                  </p>
+                </div>
+
+                <FiArrowUpRight className="text-green-600" />
+              </button>
+
+            </div>
+          </section>
+
+          {/* =================================================
+              PRODUCTS SEARCH AND FILTER
+          ================================================= */}
+
+          <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
+
+            <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div>
+                <h2 className="text-lg font-black text-gray-800">
+                  Owner's Products
+                </h2>
+
+                <p className="mt-1 text-xs text-gray-500">
+                  Browse and sell products available in your store.
+                </p>
+              </div>
+
+              <span className="w-fit rounded-full bg-blue-50 px-4 py-2 text-xs font-bold text-blue-700">
+                {filteredProducts.length} Products
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-4 lg:flex-row">
+
+              <div className="relative flex-1">
+                <FiSearch
+                  className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"
+                  size={19}
+                />
+
+                <input
+                  type="search"
+                  value={searchTerm}
+                  onChange={(event) =>
+                    setSearchTerm(event.target.value)
+                  }
+                  placeholder="Search product, SKU, size or colour..."
+                  className="w-full rounded-xl border border-gray-200 py-3 pl-12 pr-4 text-sm outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                />
+              </div>
+
+              <div className="flex flex-col gap-3 sm:flex-row">
+
+                <div className="flex items-center gap-2">
+                  <FiFilter className="text-gray-400" />
+
+                  <select
+                    value={selectedCategory}
+                    onChange={(event) =>
+                      setSelectedCategory(event.target.value)
+                    }
+                    className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-blue-500 sm:w-auto"
+                  >
+                    <option value="all">
+                      All Categories
+                    </option>
+
+                    {categories.map((category) => (
+                      <option
+                        key={category}
+                        value={category}
                       >
-                        <td className="px-4 py-4">
-                          <div className="flex items-center gap-3">
-                            <img
-                              src={getProductImage(product)}
-                              alt={getProductName(product)}
-                              className="w-14 h-14 rounded-xl object-cover border border-gray-100 shrink-0"
-                              loading="lazy"
-                              onError={(event) => {
-                                event.currentTarget.onerror = null;
-                                event.currentTarget.src = DEFAULT_IMAGE;
-                              }}
-                            />
+                        {category}
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-                            <div className="min-w-0">
-                              <p className="font-bold text-sm max-w-[170px] truncate">
-                                {getProductName(product)}
-                              </p>
+                <select
+                  value={stockFilter}
+                  onChange={(event) =>
+                    setStockFilter(event.target.value)
+                  }
+                  className="rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-blue-500"
+                >
+                  <option value="all">All Stock</option>
+                  <option value="available">In Stock</option>
+                  <option value="low">Low Stock</option>
+                  <option value="out">Out of Stock</option>
+                </select>
 
-                              <p className="text-xs text-gray-400 mt-1">
-                                SKU: {product.sku || "Not assigned"}
-                              </p>
+                <select
+                  value={sortBy}
+                  onChange={(event) =>
+                    setSortBy(event.target.value)
+                  }
+                  className="rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-blue-500"
+                >
+                  <option value="name">Sort by Name</option>
+                  <option value="stock_high">Stock: High to Low</option>
+                  <option value="stock_low">Stock: Low to High</option>
+                  <option value="price_high">Price: High to Low</option>
+                  <option value="price_low">Price: Low to High</option>
+                  <option value="newest">Newest First</option>
+                </select>
 
-                              <p className="text-xs text-gray-400 mt-1">
-                                ID: {getId(product)}
-                              </p>
-                            </div>
+              </div>
+            </div>
+          </section>
+
+          {/* =================================================
+              PRODUCTS
+          ================================================= */}
+
+          {isLoading ? (
+
+            <div className="flex min-h-64 items-center justify-center rounded-2xl bg-white">
+              <div className="text-center">
+                <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-blue-600 border-t-transparent" />
+
+                <p className="mt-4 font-bold text-gray-700">
+                  Loading dashboard...
+                </p>
+
+                <p className="mt-1 text-xs text-gray-400">
+                  Fetching store inventory and sales
+                </p>
+              </div>
+            </div>
+
+          ) : currentProducts.length === 0 ? (
+
+            <div className="rounded-2xl border border-gray-200 bg-white px-6 py-16 text-center shadow-sm">
+              <FiPackage
+                size={52}
+                className="mx-auto text-gray-300"
+              />
+
+              <h3 className="mt-5 text-xl font-black text-gray-800">
+                {products.length === 0
+                  ? "No Owner Products Found"
+                  : "No Matching Products"}
+              </h3>
+
+              <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-gray-500">
+                {products.length === 0
+                  ? "Products created by your store owner will appear here once available through the backend."
+                  : "Try changing your search or product filters."}
+              </p>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchTerm("");
+                  setSelectedCategory("all");
+                  setStockFilter("all");
+                  setSortBy("name");
+                  setCurrentPage(1);
+                  handleRefresh();
+                }}
+                className="mt-6 rounded-xl bg-blue-600 px-6 py-3 text-sm font-bold text-white transition hover:bg-blue-700"
+              >
+                Refresh Products
+              </button>
+            </div>
+
+          ) : (
+
+            <>
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-black text-gray-800">
+                    Available Owner Inventory
+                  </h2>
+
+                  <p className="mt-1 text-xs text-gray-500">
+                    {filteredProducts.length} product(s) found
+                  </p>
+                </div>
+
+                <span className="rounded-full bg-blue-50 px-4 py-2 text-xs font-bold text-blue-700">
+                  Page {safeCurrentPage} of {totalPages}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+
+                {currentProducts.map((product) => {
+                  const stock = getStock(product);
+                  const price = getSellingPrice(product);
+                  const status = getStockStatus(stock);
+
+                  return (
+                    <div
+                      key={getId(product)}
+                      className="group overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm transition duration-300 hover:-translate-y-1 hover:shadow-xl"
+                    >
+
+                      {/* PRODUCT IMAGE */}
+
+                      <div className="relative flex h-52 items-center justify-center overflow-hidden bg-gray-100">
+                        <img
+                          src={getProductImage(product)}
+                          alt={getProductName(product)}
+                          loading="lazy"
+                          className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                          onError={(event) => {
+                            event.currentTarget.onerror = null;
+                            event.currentTarget.src = DEFAULT_IMAGE;
+                          }}
+                        />
+
+                        <span
+                          className={`absolute right-3 top-3 rounded-full border px-3 py-1 text-xs font-bold ${status.className}`}
+                        >
+                          {status.text}
+                        </span>
+                      </div>
+
+                      {/* PRODUCT DETAILS */}
+
+                      <div className="p-5">
+
+                        <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">
+                          {getCategory(product)}
+                        </span>
+
+                        <h3 className="mt-3 line-clamp-2 text-lg font-black text-gray-800">
+                          {getProductName(product)}
+                        </h3>
+
+                        <p className="mt-1 text-xs text-gray-400">
+                          SKU: {product.sku || "Not assigned"}
+                        </p>
+
+                        <div className="space-y-3 border-t border-gray-100 py-4 mt-4">
+
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="text-gray-500">
+                              Available Stock
+                            </span>
+
+                            <span
+                              className={`font-bold ${
+                                stock <= 5
+                                  ? "text-red-600"
+                                  : "text-gray-800"
+                              }`}
+                            >
+                              {stock} units
+                            </span>
                           </div>
-                        </td>
 
-                        <td className="px-4 py-4">
-                          <span className="px-3 py-1.5 bg-yellow-50 text-yellow-800 rounded-full text-xs font-bold">
-                            {getProductCategory(product)}
-                          </span>
-                        </td>
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="text-gray-500">
+                              Selling Price
+                            </span>
 
-                        <td className="px-4 py-4 text-sm">
-                          {getProductSize(product)}
-                        </td>
+                            <span className="font-black text-green-600">
+                              {formatCurrency(price)}
+                            </span>
+                          </div>
 
-                        <td className="px-4 py-4 text-sm">
-                          {getProductColor(product)}
-                        </td>
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="text-gray-500">
+                              Size
+                            </span>
 
-                       
+                            <span className="font-semibold text-gray-700">
+                              {getSize(product)}
+                            </span>
+                          </div>
 
-                        <td className="px-4 py-4">
-                          <p className="font-bold text-sm">
-                            {formatCurrency(selling)}
-                          </p>
-                        </td>
+                          <div className="flex items-center justify-between text-sm">
+                            <span className="text-gray-500">
+                              Colour
+                            </span>
 
-                        <td className="px-4 py-4">
-                          <span className="font-black text-lg">
-                            {stock}
-                          </span>
+                            <span className="font-semibold text-gray-700">
+                              {getColor(product)}
+                            </span>
+                          </div>
 
-                          <span className="text-xs text-gray-400 ml-1">
-                            units
-                          </span>
-                        </td>
+                        </div>
 
-                        <td className="px-4 py-4">
-                          <span className={`px-3 py-1.5 rounded-full text-xs font-bold whitespace-nowrap ${status.style}`}>
-                            {status.label}
-                          </span>
-                        </td>
+                        {/* ACTIONS */}
 
-                        <td className="px-4 py-4">
+                        <div className="flex gap-3">
+
                           <button
                             type="button"
-                            onClick={() => setSelectedProduct(product)}
-                            className="inline-flex items-center gap-2 px-3 py-2 rounded-lg bg-blue-50 text-blue-700 hover:bg-blue-100 font-bold text-xs"
+                            onClick={() => openSellModal(product)}
+                            disabled={stock <= 0}
+                            className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-green-500 to-emerald-600 px-3 py-3 text-sm font-bold text-white transition hover:from-green-600 hover:to-emerald-700 disabled:cursor-not-allowed disabled:from-gray-300 disabled:to-gray-300"
                           >
-                            <FiEye />
-                            Inspect
+                            <FiShoppingCart size={17} />
+                            Sell Product
                           </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setInspectionProduct(product)
+                            }
+                            title="Inspect product"
+                            className="rounded-xl border border-gray-200 px-4 text-gray-600 transition hover:bg-gray-50"
+                          >
+                            <FiEye size={18} />
+                          </button>
+
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+
+              </div>
+
+              {/* PAGINATION */}
+
+              {totalPages > 1 && (
+                <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-gray-200 bg-white p-5">
+
+                  <p className="text-sm text-gray-500">
+                    Showing {firstIndex + 1} to{" "}
+                    {Math.min(lastIndex, filteredProducts.length)}{" "}
+                    of {filteredProducts.length} products
+                  </p>
+
+                  <div className="flex items-center gap-2">
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCurrentPage((page) =>
+                          Math.max(1, page - 1)
+                        )
+                      }
+                      disabled={safeCurrentPage === 1}
+                      className="rounded-lg border border-gray-200 p-2 disabled:opacity-40"
+                    >
+                      <FiChevronLeft size={19} />
+                    </button>
+
+                    <span className="px-3 text-sm font-bold">
+                      {safeCurrentPage} / {totalPages}
+                    </span>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setCurrentPage((page) =>
+                          Math.min(totalPages, page + 1)
+                        )
+                      }
+                      disabled={safeCurrentPage === totalPages}
+                      className="rounded-lg border border-gray-200 p-2 disabled:opacity-40"
+                    >
+                      <FiChevronRight size={19} />
+                    </button>
+
+                  </div>
+                </div>
+              )}
+            </>
           )}
 
-          <div className="mt-5 pt-4 border-t border-gray-100 flex flex-col sm:flex-row justify-between gap-2 text-xs text-gray-400">
-            <p>
-              Showing {filteredProducts.length} of {productsList.length} products
-            </p>
+          {/* =================================================
+              SALES HISTORY
+          ================================================= */}
 
-            <p className="font-semibold">
-              BIE STORE INVENTORY
-            </p>
-          </div>
-        </section>
+          <section className="rounded-2xl border border-gray-200 bg-white p-5 shadow-sm sm:p-6">
 
-        {/* SALES HISTORY */}
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
 
-        <section className="bg-white rounded-2xl border border-gray-200 shadow-sm p-5 sm:p-6 mb-8">
-          <div className="flex items-center justify-between gap-3 mb-5">
-            <div>
-              <h2 className="text-xl font-black">
-                My Sales History
-              </h2>
+              <div>
+                <h2 className="text-xl font-black text-gray-800">
+                  My Sales History
+                </h2>
 
-              <p className="text-xs text-gray-400 mt-1">
-                Your recorded sales transactions.
-              </p>
+                <p className="mt-1 text-xs text-gray-500">
+                  Review your recorded customer transactions.
+                </p>
+              </div>
+
+              <span className="rounded-full bg-purple-50 px-4 py-2 text-xs font-bold text-purple-700">
+                {sales.length} Sales
+              </span>
             </div>
 
-            <span className="text-sm font-bold text-purple-600">
-              {salesList.length} sales
-            </span>
-          </div>
+            {sales.length === 0 ? (
 
-          {salesList.length === 0 ? (
-            <EmptyState
-              icon={<FiShoppingCart />}
-              message="No sales recorded yet."
-              description="Your completed sales will appear here."
-            />
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[750px] text-left">
-                <thead className="bg-gray-50 text-xs uppercase text-gray-500">
-                  <tr>
-                    <th className="px-4 py-4">Sale ID</th>
-                    <th className="px-4 py-4">Product</th>
-                    <th className="px-4 py-4">Quantity</th>
-                    <th className="px-4 py-4">Unit Price</th>
-                    <th className="px-4 py-4">Total Revenue</th>
-                    <th className="px-4 py-4">Date</th>
-                  </tr>
-                </thead>
+              <div className="py-12 text-center">
+                <FiShoppingCart
+                  size={45}
+                  className="mx-auto text-gray-300"
+                />
 
-                <tbody className="divide-y divide-gray-100">
-                  {[...salesList].reverse().map((sale, index) => {
-                    const productId =
-                      sale.productId ??
-                      sale.product?.id ??
-                      sale.product?._id;
+                <h3 className="mt-4 font-black text-gray-700">
+                  No Sales Recorded Yet
+                </h3>
 
-                    const product = productsList.find(
-                      (item) =>
-                        String(getId(item)) === String(productId)
-                    );
+                <p className="mt-2 text-sm text-gray-400">
+                  Your completed customer transactions will appear here.
+                </p>
+              </div>
 
-                    const unitPrice = Number(
-                      sale.unitSellPrice ??
-                      sale.product?.salesPrice ??
-                      product?.salesPrice ??
-                      0
-                    );
+            ) : (
 
-                    return (
-                      <tr
-                        key={sale.id ?? sale._id ?? index}
-                        className="hover:bg-gray-50"
-                      >
-                        <td className="px-4 py-4 text-sm font-bold">
-                          #{sale.id ?? sale._id ?? "—"}
-                        </td>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[750px] text-left">
 
-                        <td className="px-4 py-4 text-sm font-semibold">
-                          {product
-                            ? getProductName(product)
-                            : sale.product?.description ||
-                              sale.product?.name ||
-                              `Product #${productId || "—"}`}
-                        </td>
+                  <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+                    <tr>
+                      <th className="px-4 py-4">Sale ID</th>
+                      <th className="px-4 py-4">Product</th>
+                      <th className="px-4 py-4">Quantity</th>
+                      <th className="px-4 py-4">Unit Price</th>
+                      <th className="px-4 py-4">Total Revenue</th>
+                      <th className="px-4 py-4">Date</th>
+                    </tr>
+                  </thead>
 
-                        <td className="px-4 py-4 text-sm">
-                          {sale.quantity || 0}
-                        </td>
+                  <tbody className="divide-y divide-gray-100">
 
-                        <td className="px-4 py-4 text-sm">
-                          {formatCurrency(unitPrice)}
-                        </td>
+                    {[...sales]
+                      .sort(
+                        (a, b) =>
+                          new Date(b.createdAt || 0) -
+                          new Date(a.createdAt || 0)
+                      )
+                      .map((sale, index) => {
 
-                        <td className="px-4 py-4 text-sm font-bold text-green-700">
-                          {formatCurrency(getSaleRevenue(sale))}
-                        </td>
+                        const productId =
+                          sale.productId ??
+                          sale.product?.id ??
+                          sale.product?._id;
 
-                        <td className="px-4 py-4 text-sm text-gray-500">
-                          {formatDate(sale.createdAt)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
+                        const product = products.find(
+                          (item) =>
+                            String(getId(item)) ===
+                            String(productId)
+                        );
+
+                        const unitPrice = Number(
+                          sale.unitSellPrice ??
+                          sale.product?.salesPrice ??
+                          product?.salesPrice ??
+                          0
+                        );
+
+                        return (
+                          <tr
+                            key={sale.id ?? sale._id ?? index}
+                            className="transition hover:bg-gray-50"
+                          >
+
+                            <td className="px-4 py-4 text-sm font-bold">
+                              #{sale.id ?? sale._id ?? "—"}
+                            </td>
+
+                            <td className="px-4 py-4 text-sm font-semibold">
+                              {product
+                                ? getProductName(product)
+                                : sale.product?.description ||
+                                  sale.product?.name ||
+                                  `Product #${productId || "—"}`}
+                            </td>
+
+                            <td className="px-4 py-4 text-sm">
+                              {sale.quantity || 0}
+                            </td>
+
+                            <td className="px-4 py-4 text-sm">
+                              {formatCurrency(unitPrice)}
+                            </td>
+
+                            <td className="px-4 py-4 text-sm font-bold text-green-700">
+                              {formatCurrency(getSaleRevenue(sale))}
+                            </td>
+
+                            <td className="px-4 py-4 text-sm text-gray-500">
+                              {formatDate(sale.createdAt)}
+                            </td>
+
+                          </tr>
+                        );
+                      })}
+
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+        </main>
 
         {/* FOOTER */}
 
-        <footer className="py-6 border-t border-gray-200 flex flex-col sm:flex-row justify-between gap-2 text-xs text-gray-400">
-          <p>
-            © {new Date().getFullYear()} BIE STORE. All rights reserved.
-          </p>
+        <footer className="border-t border-gray-200 bg-white px-5 py-6 sm:px-8">
+          <div className="flex flex-col justify-between gap-3 text-xs text-gray-400 sm:flex-row">
 
-          <p className="font-bold tracking-wider">
-            STYLE • QUALITY • CONFIDENCE
-          </p>
-        </footer>
-      </main>
+            <p>
+              © {new Date().getFullYear()} BIE.BRAND. All rights reserved.
+            </p>
 
-      {/* =====================================
-          PRODUCT INSPECTION MODAL
-      ====================================== */}
+            <p className="flex items-center gap-2">
+              <FiUser />
+              {getUserDisplayName()} — Shopkeeper
+            </p>
 
-      {selectedProduct && (
-        <Modal
-          title="Product Inspection"
-          onClose={() => setSelectedProduct(null)}
-        >
-          <div className="space-y-5">
-            <div className="w-full h-56 rounded-xl bg-gray-100 overflow-hidden">
-              <img
-                src={getProductImage(selectedProduct)}
-                alt={getProductName(selectedProduct)}
-                className="w-full h-full object-contain"
-                onError={(event) => {
-                  event.currentTarget.onerror = null;
-                  event.currentTarget.src = DEFAULT_IMAGE;
-                }}
-              />
-            </div>
-
-            <div>
-              <p className="text-xs uppercase tracking-wider text-yellow-600 font-bold">
-                Product Information
-              </p>
-
-              <h3 className="text-2xl font-black text-gray-900 mt-2">
-                {getProductName(selectedProduct)}
-              </h3>
-
-              <p className="text-sm text-gray-500 mt-1">
-                Product ID: {getId(selectedProduct)}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <DetailItem
-                icon={<FiHash />}
-                label="SKU"
-                value={selectedProduct.sku || "—"}
-              />
-
-              <DetailItem
-                icon={<FiTag />}
-                label="Category"
-                value={getProductCategory(selectedProduct)}
-              />
-
-              <DetailItem
-                icon={<FiLayers />}
-                label="Size"
-                value={getProductSize(selectedProduct)}
-              />
-
-              <DetailItem
-                icon={<FiPackage />}
-                label="Colour"
-                value={getProductColor(selectedProduct)}
-              />
-
-          
-
-              <DetailItem
-                icon={<FiDollarSign />}
-                label="Selling Price"
-                value={formatCurrency(getSellingPrice(selectedProduct))}
-              />
-            </div>
-
-            <div className="p-4 rounded-xl bg-blue-50 border border-blue-100">
-              <p className="text-xs uppercase font-bold text-blue-600">
-                Current Stock
-              </p>
-
-              <h3 className="text-3xl font-black text-blue-800 mt-2">
-                {getStock(selectedProduct)} units
-              </h3>
-            </div>
-
-            <div className="space-y-3 text-sm">
-              <div className="flex justify-between gap-3">
-                <span className="text-gray-500">Owner ID</span>
-                <span className="font-semibold">
-                  {selectedProduct.userId ?? "—"}
-                </span>
-              </div>
-
-              <div className="flex justify-between gap-3">
-                <span className="text-gray-500">Created</span>
-                <span className="font-semibold text-right">
-                  {formatDate(selectedProduct.createdAt)}
-                </span>
-              </div>
-
-              <div className="flex justify-between gap-3">
-                <span className="text-gray-500">Last Updated</span>
-                <span className="font-semibold text-right">
-                  {formatDate(selectedProduct.updatedAt)}
-                </span>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={() => setSelectedProduct(null)}
-              className="w-full py-3 bg-gray-900 text-white rounded-xl font-bold hover:bg-gray-800"
-            >
-              Close Inspection
-            </button>
           </div>
-        </Modal>
-      )}
+        </footer>
+      </div>
 
-      {/* =====================================
-          CREATE SALE MODAL
-      ====================================== */}
+      {/* =================================================
+          PRODUCT INSPECTION MODAL
+      ================================================= */}
 
-      {showSaleModal && (
-        <Modal
-          title="Create New Sale"
-          onClose={closeSaleModal}
+      {inspectionProduct && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              setInspectionProduct(null);
+            }
+          }}
         >
-          <form onSubmit={submitSale} className="space-y-4">
+          <div className="max-h-[95vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-2xl">
 
-            <div>
-              <label className="block text-sm font-bold mb-2">
-                Select Owner's Product
-              </label>
+            <div className="flex items-center justify-between border-b border-gray-100 p-5">
 
-              <select
-                name="productId"
-                value={saleForm.productId}
-                onChange={handleSaleChange}
-                required
-                disabled={submitting}
-                className="w-full px-4 py-3 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-yellow-100 focus:border-yellow-500"
+              <div>
+                <h2 className="text-xl font-black text-gray-800">
+                  Product Inspection
+                </h2>
+
+                <p className="mt-1 text-xs text-gray-500">
+                  Detailed product information
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setInspectionProduct(null)}
+                className="rounded-lg p-2 text-gray-500 hover:bg-gray-100"
               >
-                <option value="">Choose a product</option>
-
-                {availableProducts.map((product) => (
-                  <option
-                    key={getId(product)}
-                    value={getId(product)}
-                  >
-                    {getProductName(product)} —{" "}
-                    {formatCurrency(getSellingPrice(product))} —{" "}
-                    Stock: {getStock(product)}
-                  </option>
-                ))}
-              </select>
+                <FiX size={22} />
+              </button>
             </div>
 
-            {saleProduct && (
-              <div className="p-3 rounded-xl bg-gray-50 border flex items-center gap-3">
+            <div className="space-y-5 p-5">
+
+              <div className="flex h-56 items-center justify-center overflow-hidden rounded-xl bg-gray-100">
                 <img
-                  src={getProductImage(saleProduct)}
-                  alt={getProductName(saleProduct)}
-                  className="w-14 h-14 rounded-lg object-cover"
+                  src={getProductImage(inspectionProduct)}
+                  alt={getProductName(inspectionProduct)}
+                  className="h-full w-full object-contain"
                   onError={(event) => {
                     event.currentTarget.onerror = null;
                     event.currentTarget.src = DEFAULT_IMAGE;
                   }}
                 />
-
-                <div className="min-w-0">
-                  <p className="font-bold text-sm truncate">
-                    {getProductName(saleProduct)}
-                  </p>
-
-                  <p className="text-xs text-gray-500 mt-1">
-                    {getProductCategory(saleProduct)}
-                  </p>
-
-                  <p className="text-xs text-green-700 font-bold mt-1">
-                    {formatCurrency(getSellingPrice(saleProduct))}
-                  </p>
-                </div>
               </div>
-            )}
 
-            <div>
-              <label className="block text-sm font-bold mb-2">
-                Quantity
-              </label>
+              <div>
+                <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-bold text-blue-700">
+                  {getCategory(inspectionProduct)}
+                </span>
 
-              <input
-                type="number"
-                name="quantity"
-                min="1"
-                step="1"
-                max={saleProduct ? getStock(saleProduct) : undefined}
-                value={saleForm.quantity}
-                onChange={handleSaleChange}
-                required
-                disabled={submitting || !saleProduct}
-                placeholder="Enter quantity"
-                className="w-full px-4 py-3 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-yellow-100 focus:border-yellow-500"
-              />
-
-              {saleProduct && (
-                <p className="text-xs text-gray-500 mt-2">
-                  Available stock: {getStock(saleProduct)} units
-                </p>
-              )}
-            </div>
-
-            {saleProduct && Number(saleForm.quantity) > 0 && (
-              <div className="p-4 rounded-xl bg-yellow-50 border border-yellow-100">
-                <p className="text-xs text-gray-500">
-                  Estimated Sale Total
-                </p>
-
-                <h3 className="text-2xl font-black text-yellow-700 mt-1">
-                  {formatCurrency(
-                    getSellingPrice(saleProduct) *
-                    Number(saleForm.quantity)
-                  )}
+                <h3 className="mt-3 text-2xl font-black text-gray-900">
+                  {getProductName(inspectionProduct)}
                 </h3>
-              </div>
-            )}
 
-            <div className="flex justify-end gap-3 pt-3">
+                <p className="mt-1 text-sm text-gray-500">
+                  Product ID: {getId(inspectionProduct)}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+
+                <DetailItem
+                  icon={<FiHash />}
+                  label="SKU"
+                  value={inspectionProduct.sku || "—"}
+                />
+
+                <DetailItem
+                  icon={<FiTag />}
+                  label="Category"
+                  value={getCategory(inspectionProduct)}
+                />
+
+                <DetailItem
+                  icon={<FiLayers />}
+                  label="Size"
+                  value={getSize(inspectionProduct)}
+                />
+
+                <DetailItem
+                  icon={<FiPackage />}
+                  label="Colour"
+                  value={getColor(inspectionProduct)}
+                />
+
+                <DetailItem
+                  icon={<FiDollarSign />}
+                  label="Selling Price"
+                  value={formatCurrency(
+                    getSellingPrice(inspectionProduct)
+                  )}
+                />
+
+                <DetailItem
+                  icon={<FiBox />}
+                  label="Stock"
+                  value={`${getStock(inspectionProduct)} units`}
+                />
+
+              </div>
+
+              <div className="space-y-3 rounded-xl bg-gray-50 p-4 text-sm">
+
+                <div className="flex justify-between gap-3">
+                  <span className="text-gray-500">
+                    Owner ID
+                  </span>
+
+                  <span className="font-semibold">
+                    {inspectionProduct.userId ?? "—"}
+                  </span>
+                </div>
+
+                <div className="flex justify-between gap-3">
+                  <span className="text-gray-500">
+                    Created
+                  </span>
+
+                  <span className="text-right font-semibold">
+                    {formatDate(inspectionProduct.createdAt)}
+                  </span>
+                </div>
+
+                <div className="flex justify-between gap-3">
+                  <span className="text-gray-500">
+                    Last Updated
+                  </span>
+
+                  <span className="text-right font-semibold">
+                    {formatDate(inspectionProduct.updatedAt)}
+                  </span>
+                </div>
+
+              </div>
+
               <button
                 type="button"
-                onClick={closeSaleModal}
-                disabled={submitting}
-                className="px-5 py-3 border rounded-xl font-semibold disabled:opacity-50"
+                onClick={() => setInspectionProduct(null)}
+                className="w-full rounded-xl bg-gray-900 py-3 font-bold text-white transition hover:bg-gray-800"
               >
-                Cancel
+                Close Inspection
               </button>
 
-              <button
-                type="submit"
-                disabled={
-                  submitting ||
-                  !saleForm.productId ||
-                  !saleForm.quantity ||
-                  !saleProduct ||
-                  Number(saleForm.quantity) <= 0 ||
-                  Number(saleForm.quantity) > getStock(saleProduct)
-                }
-                className="flex items-center gap-2 px-5 py-3 bg-yellow-500 hover:bg-yellow-600 text-gray-900 rounded-xl font-bold disabled:opacity-50"
-              >
-                <FiShoppingCart />
-                {submitting ? "Processing..." : "Complete Sale"}
-              </button>
             </div>
-          </form>
-        </Modal>
+          </div>
+        </div>
       )}
+
+      {/* =================================================
+          SELL PRODUCT MODAL
+      ================================================= */}
+
+      {sellModalOpen && selectedProduct && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
+          onMouseDown={(event) => {
+            if (
+              event.target === event.currentTarget &&
+              !isProcessingSale
+            ) {
+              closeSellModal();
+            }
+          }}
+        >
+          <div className="max-h-[95vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-2xl">
+
+            {/* HEADER */}
+
+            <div className="flex items-center justify-between border-b border-gray-100 p-5">
+
+              <div>
+                <h2 className="text-xl font-black text-gray-800">
+                  Sell Product
+                </h2>
+
+                <p className="mt-1 text-xs text-gray-500">
+                  Enter the quantity you want to sell.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeSellModal}
+                disabled={isProcessingSale}
+                className="rounded-lg p-2 text-gray-500 hover:bg-gray-100 disabled:opacity-50"
+              >
+                <FiX size={22} />
+              </button>
+
+            </div>
+
+            <div className="space-y-6 p-5">
+
+              {/* PRODUCT INFORMATION */}
+
+              <div className="rounded-xl bg-gray-50 p-4">
+
+                <div className="flex items-center gap-4">
+
+                  <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-blue-100">
+                    <img
+                      src={getProductImage(selectedProduct)}
+                      alt={getProductName(selectedProduct)}
+                      className="h-full w-full object-cover"
+                      onError={(event) => {
+                        event.currentTarget.onerror = null;
+                        event.currentTarget.src = DEFAULT_IMAGE;
+                      }}
+                    />
+                  </div>
+
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-black text-gray-800">
+                      {getProductName(selectedProduct)}
+                    </h3>
+
+                    <p className="mt-1 text-xs text-gray-500">
+                      {getCategory(selectedProduct)}
+                    </p>
+                  </div>
+
+                </div>
+
+                <div className="mt-5 grid grid-cols-2 gap-4 border-t border-gray-200 pt-4">
+
+                  <div>
+                    <p className="text-xs text-gray-500">
+                      Available Stock
+                    </p>
+
+                    <p className="mt-1 font-black text-gray-800">
+                      {getStock(selectedProduct)} units
+                    </p>
+                  </div>
+
+                  <div>
+                    <p className="text-xs text-gray-500">
+                      Selling Price
+                    </p>
+
+                    <p className="mt-1 font-black text-green-600">
+                      {formatCurrency(
+                        getSellingPrice(selectedProduct)
+                      )}
+                    </p>
+                  </div>
+
+                </div>
+              </div>
+
+              {/* QUANTITY */}
+
+              <div>
+
+                <label className="mb-2 block text-sm font-bold text-gray-700">
+                  Quantity to Sell
+                </label>
+
+                <input
+                  type="number"
+                  min="1"
+                  max={getStock(selectedProduct)}
+                  step="1"
+                  value={sellQuantity}
+                  onChange={(event) =>
+                    handleQuantityChange(event.target.value)
+                  }
+                  disabled={isProcessingSale}
+                  className="w-full rounded-xl border border-gray-200 px-4 py-3 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
+                />
+
+                <div className="mt-2 flex justify-between text-xs text-gray-500">
+
+                  <span>
+                    Maximum: {getStock(selectedProduct)}
+                  </span>
+
+                  <button
+                    type="button"
+                    disabled={isProcessingSale}
+                    onClick={() =>
+                      handleQuantityChange(
+                        getStock(selectedProduct)
+                      )
+                    }
+                    className="font-bold text-blue-600"
+                  >
+                    Sell maximum
+                  </button>
+
+                </div>
+              </div>
+
+              {/* SALE SUMMARY */}
+
+              <div className="rounded-xl border border-blue-100 bg-blue-50 p-4">
+
+                <h3 className="mb-4 font-black text-gray-800">
+                  Sale Summary
+                </h3>
+
+                <div className="space-y-3 text-sm">
+
+                  <div className="flex justify-between">
+                    <span className="text-gray-600">
+                      Quantity
+                    </span>
+
+                    <span className="font-bold">
+                      {sellQuantity} units
+                    </span>
+                  </div>
+
+                  <div className="flex justify-between">
+                    <span className="text-gray-600">
+                      Unit Price
+                    </span>
+
+                    <span className="font-bold">
+                      {formatCurrency(
+                        getSellingPrice(selectedProduct)
+                      )}
+                    </span>
+                  </div>
+
+                  <div className="border-t border-blue-200 pt-3">
+
+                    <div className="flex justify-between">
+                      <span className="font-black text-gray-800">
+                        Total Amount
+                      </span>
+
+                      <span className="text-xl font-black text-green-600">
+                        {formatCurrency(totalSaleAmount)}
+                      </span>
+                    </div>
+
+                  </div>
+                </div>
+              </div>
+
+              {/* ERROR */}
+
+              {saleError && (
+                <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm font-semibold text-red-700">
+                  {saleError}
+                </div>
+              )}
+
+              {/* ACTIONS */}
+
+              <div className="flex flex-col gap-3 sm:flex-row">
+
+                <button
+                  type="button"
+                  onClick={handleProcessSale}
+                  disabled={
+                    isProcessingSale ||
+                    sellQuantity <= 0 ||
+                    sellQuantity > getStock(selectedProduct)
+                  }
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-green-600 px-5 py-3 font-bold text-white transition hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  {isProcessingSale ? (
+                    <>
+                      <FiRefreshCw className="animate-spin" />
+                      Processing Sale...
+                    </>
+                  ) : (
+                    <>
+                      <FiCheck />
+                      Confirm Sale
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={closeSellModal}
+                  disabled={isProcessingSale}
+                  className="rounded-xl border border-gray-200 px-6 py-3 font-bold text-gray-600 hover:bg-gray-50 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
     </div>
   );
 };
 
-// ==========================================
-// STATISTIC CARD
-// ==========================================
+// =====================================================
+// STATISTICS CARD
+// =====================================================
 
 const StatCard = ({
-  icon,
   title,
   value,
   description,
+  icon: Icon,
   color
 }) => {
-  const colors = {
-    green: "bg-green-50 text-green-600",
-    blue: "bg-blue-50 text-blue-600",
-    yellow: "bg-yellow-50 text-yellow-600",
-    purple: "bg-purple-50 text-purple-600"
+
+  const colorClasses = {
+    blue: "bg-blue-600 text-blue-100",
+    green: "bg-emerald-600 text-emerald-100",
+    yellow: "bg-amber-500 text-amber-100",
+    purple: "bg-purple-600 text-purple-100"
   };
 
   return (
-    <div className="bg-white p-6 rounded-2xl border border-gray-200 shadow-sm">
+    <div
+      className={`rounded-2xl p-6 text-white shadow-lg ${
+        colorClasses[color] || colorClasses.blue
+      }`}
+    >
+
       <div className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-sm text-gray-500 font-semibold">
+
+        <div className="min-w-0">
+
+          <p className="text-sm font-semibold opacity-90">
             {title}
           </p>
 
-          <h3 className="text-2xl font-black text-gray-900 mt-3 break-words">
+          <h3 className="mt-3 break-words text-2xl font-black">
             {value}
           </h3>
+
         </div>
 
-        <div className={`w-12 h-12 rounded-xl flex items-center justify-center text-xl ${colors[color]}`}>
-          {icon}
+        <div className="rounded-xl bg-white/15 p-3">
+          <Icon size={26} />
         </div>
+
       </div>
 
-      <p className="text-xs text-gray-400 mt-4">
+      <p className="mt-5 text-xs opacity-80">
         {description}
       </p>
+
     </div>
   );
 };
 
-// ==========================================
-// DETAIL ITEM
-// ==========================================
+// =====================================================
+// PRODUCT DETAIL ITEM
+// =====================================================
 
-const DetailItem = ({ icon, label, value }) => (
-  <div className="p-3 rounded-xl bg-gray-50 border border-gray-100">
-    <div className="flex items-center gap-2 text-gray-400 text-xs">
+const DetailItem = ({
+  icon,
+  label,
+  value
+}) => (
+  <div className="rounded-xl border border-gray-100 bg-gray-50 p-3">
+
+    <div className="flex items-center gap-2 text-xs text-gray-400">
       {icon}
       <span>{label}</span>
     </div>
 
-    <p className="font-bold text-gray-800 mt-2 break-words">
+    <p className="mt-2 break-words font-bold text-gray-800">
       {value}
     </p>
-  </div>
-);
 
-// ==========================================
-// EMPTY STATE
-// ==========================================
-
-const EmptyState = ({
-  icon,
-  message,
-  description
-}) => (
-  <div className="py-12 text-center">
-    <div className="text-4xl text-gray-300 flex justify-center">
-      {icon}
-    </div>
-
-    <h3 className="font-bold text-gray-700 mt-4">
-      {message}
-    </h3>
-
-    <p className="text-sm text-gray-400 mt-2 max-w-md mx-auto">
-      {description}
-    </p>
-  </div>
-);
-
-// ==========================================
-// MODAL
-// ==========================================
-
-const Modal = ({
-  title,
-  onClose,
-  children
-}) => (
-  <div
-    className="fixed inset-0 z-[100] bg-black/50 backdrop-blur-sm flex items-center justify-center p-4"
-    onMouseDown={(event) => {
-      if (event.target === event.currentTarget) {
-        onClose();
-      }
-    }}
-  >
-    <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl p-6 max-h-[90vh] overflow-y-auto">
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-xl font-black">
-          {title}
-        </h2>
-
-        <button
-          type="button"
-          onClick={onClose}
-          className="w-9 h-9 rounded-full hover:bg-gray-100 flex items-center justify-center text-gray-500"
-          aria-label="Close modal"
-        >
-          <FiX size={20} />
-        </button>
-      </div>
-
-      {children}
-    </div>
   </div>
 );
 
